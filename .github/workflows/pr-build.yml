@@ -59,6 +59,12 @@ jobs:
           git diff --exit-code -- packages/website/src/api/schema.d.ts
       - name: Build and test the website
         run: npx nx run @aws-samples/smart-product-onboarding-demo-website:build
+      - name: Test the infrastructure
+        run: pnpm exec nx run @aws-samples/smart-product-onboarding-infra:test --output-style=stream
+      - name: Lint the repository
+        run: pnpm lint
+      - name: Check that tests and lint left no tracked change
+        run: git diff --exit-code || { echo "lint or test modified tracked files"; exit 1; }
       - name: CDK Synth
         run: npx nx run @aws-samples/smart-product-onboarding-infra:synth
 
