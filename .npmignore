@@ -12,5 +12,5 @@ dist
 /.vscode/
 /.idea/
 tsconfig.tsbuildinfo
-/.eslintrc.json
+/eslint.config.mjs
 /.gitattributes

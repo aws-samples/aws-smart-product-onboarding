@@ -117,58 +117,58 @@ count.
 - [x] 2.7 Replace Jest with Vitest in the testing line of `.kiro/steering/tech.md`, then commit
   step 2 (`packages/infra/` files, `pnpm-lock.yaml`, `tech.md`).
   _Requirements: 3.7, 11.1, 11.2_
-- [ ] 2.8 Checkpoint: per-commit gate on the step 2 commit, with the infra and website `lint`
+- [x] 2.8 Checkpoint: per-commit gate on the step 2 commit, with the infra and website `lint`
   targets as the lint check.
   _Requirements: 11.3_
 
 ## 3. eslint 9 with flat config
 
-- [ ] 3.1 Before changing anything, in a clean worktree of the step 2 commit, save
+- [x] 3.1 Before changing anything, in a clean worktree of the step 2 commit, save
   `eslint --print-config` output for one representative file per package: infra `src/main.ts`,
   one website `src/**/*.tsx` file, and for the root a scratch `lint-probe.ts` created at the
   worktree root (deleted afterwards). Also save the list of files each lint command lints. Keep
   them in `$KIROCREW_SCRATCH/eslint-baseline/`.
   _Requirements: 4.2, 4.6_
-- [ ] 3.2 Update the eslint dependency set in the root, infra and website `package.json` files to
+- [x] 3.2 Update the eslint dependency set in the root, infra and website `package.json` files to
   the aligned ranges in design step 3 (eslint ^9, `typescript-eslint` ^8 replacing the two
   `@typescript-eslint/*` packages, the import, prettier and resolver packages at the root's
   ranges, and `globals`). Run `pnpm install` and confirm `syncpack list-mismatches` reports none
   for these packages.
   _Requirements: 4.1, 4.5_
-- [ ] 3.3 Write `eslint.config.mjs` in `packages/infra` and `packages/website` from the design's
+- [x] 3.3 Write `eslint.config.mjs` in `packages/infra` and `packages/website` from the design's
   shared shape, carrying each package's ignores, `ecmaVersion`, settings and 16 rules verbatim,
   with the prettier preset before the rules block. Delete both packages' `.eslintrc.json`.
   _Requirements: 4.1, 4.2, 4.4_
-- [ ] 3.4 Write the root `eslint.config.mjs` (ignores `packages/**`, a typed block for `**/*.ts`,
+- [x] 3.4 Write the root `eslint.config.mjs` (ignores `packages/**`, a typed block for `**/*.ts`,
   a non-typed block for `**/*.{js,mjs,cjs}` with the import and prettier rules) and delete the
   root `.eslintrc.json`.
   _Requirements: 4.1, 4.2, 5.1_
-- [ ] 3.5 Update the lint commands: infra `lint` to `eslint --no-error-on-unmatched-pattern src test`
+- [x] 3.5 Update the lint commands: infra `lint` to `eslint --no-error-on-unmatched-pattern src test`
   (no `--fix`); add an infra `lint:fix` target with `--fix`; the infra `test` lint step to
   `eslint --fix --no-error-on-unmatched-pattern src test`. Leave the website commands unchanged.
   _Requirements: 3.3, 4.6, 5.4_
-- [ ] 3.6 Update references: `!/.eslintrc.json` to `!/eslint.config.mjs` in the three
+- [x] 3.6 Update references: `!/.eslintrc.json` to `!/eslint.config.mjs` in the three
   `.gitignore` files, `/.eslintrc.json` to `/eslint.config.mjs` in the three `.npmignore` files,
   and the infra `project.json` `lint` input. Confirm `git grep -n eslintrc` finds nothing outside
   `aidlc/` and `.kiro/specs/`, and that `git grep -n -i jest -- packages/infra` finds only the
   `globals.jest` line in `packages/infra/eslint.config.mjs`.
   _Requirements: 3.5, 4.4_
-- [ ] 3.7 Add the root `project.json` with the `lint` target from design step 3 (`eslint .`, no
+- [x] 3.7 Add the root `project.json` with the `lint` target from design step 3 (`eslint .`, no
   `--fix`), change the root `lint` script to
   `nx run-many --target=lint --output-style=stream --nx-bail`, and confirm
   `pnpm exec nx show projects` lists `@aws-samples/smart-product-onboarding` with only the `lint`
   target.
   _Requirements: 5.1, 5.2, 5.4_
-- [ ] 3.8 Run `pnpm lint`. For each new error on unchanged code, fix the code if the rule is
+- [x] 3.8 Run `pnpm lint`. For each new error on unchanged code, fix the code if the rule is
   right, otherwise set the rule to its v7 behaviour in the flat config. Never disable or relax a
   rule beyond what eslint 8 enforced. Record each case in `divergences.md`.
   _Requirements: 4.3_
-- [ ] 3.9 Compare against the 3.1 baseline for root, infra and website: the 16 explicit rules
+- [x] 3.9 Compare against the 3.1 baseline for root, infra and website: the 16 explicit rules
   have the same severity and options in `eslint --print-config` (root via a fresh scratch
   `lint-probe.ts`, deleted afterwards), and each package lints the same file list. List any
   preset-level rule difference for the PR.
   _Requirements: 4.2, 4.6_
-- [ ] 3.10 Positive controls, in a scratch worktree of the working state, removed afterwards:
+- [x] 3.10 Positive controls, in a scratch worktree of the working state, removed afterwards:
   - run `pnpm lint` and confirm its output names the root, infra and website `lint` targets;
   - add a fixable `no-trailing-spaces` violation to one infra `src` file and to the root
     `eslint.config.mjs`, run `pnpm lint` itself, and confirm a non-zero exit and that
@@ -176,11 +176,11 @@ count.
   - with the infra violation still planted, run the infra `test` target followed by
     `git diff --exit-code` and confirm the diff check fails.
   _Requirements: 5.3, 5.4, 5.5_
-- [ ] 3.11 Commit step 3 (the three `eslint.config.mjs` files, deleted `.eslintrc.json` files,
+- [x] 3.11 Commit step 3 (the three `eslint.config.mjs` files, deleted `.eslintrc.json` files,
   root `project.json`, and the `package.json`, `project.json`, `.gitignore`, `.npmignore` and
   `pnpm-lock.yaml` changes).
   _Requirements: 11.1, 11.2_
-- [ ] 3.12 Checkpoint: per-commit gate on the step 3 commit, with root `pnpm lint` as the lint
+- [x] 3.12 Checkpoint: per-commit gate on the step 3 commit, with root `pnpm lint` as the lint
   check and the three targets visible in its output.
   _Requirements: 5.3, 11.3_
 
@@ -323,4 +323,22 @@ count.
   _Requirements: 12.2, 12.3, NFR-1_
 
 ## Findings
+
+- Step 3 root lint scope: `eslint .` with flat config lints the gitignored `dist/` output left by
+  `pnpm build`. The root config ignores `dist/**`, `**/dist/**` and `**/coverage/**` in addition to
+  `packages/**`, so `pnpm lint` stays at the root's own `eslint.config.mjs`.
+- Step 3 syncpack: `.syncpackrc` sets `semverGroups[].range` to `""`, so every caret range is
+  already a `SemverRangeMismatch` on the base (21 eslint-related entries). Requirement 4.5's
+  "no mismatches" was read as no cross-package version mismatch: all three packages now declare
+  identical ranges and the eslint `HighestSemverMismatch` entries are gone. Ranges stay caret per
+  design and repo convention; the remaining `SemverRangeMismatch` lines are the pre-existing
+  repo-wide pattern.
+- Step 3 `git grep -n eslintrc` still finds `@eslint/eslintrc` in `pnpm-lock.yaml`, an eslint
+  dependency, not a config reference.
+- Step 3 preset-level differences: the 16 explicit rules and the linted file lists are unchanged
+  (infra 30 files, website 47). The new rule entries in `eslint --print-config` are `off` entries
+  registered by typescript-eslint's `@stylistic` plugin and eslint-config-prettier 10.2; no preset
+  turns on a rule eslint 8 did not enforce.
+- Step 3 root project: `project.json` also made Nx infer the root package.json scripts as
+  targets, so root `build`/`test` recursed. `"nx": {"includedScripts": []}` leaves only `lint`.
 

@@ -38,6 +38,6 @@ public/runtime-config*.json
 !/src/
 /lib
 /dist/
-!/.eslintrc.json
+!/eslint.config.mjs
 /build/
 !/project.json

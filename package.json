@@ -5,7 +5,7 @@
     "build": "nx run-many --target=build --output-style=stream --nx-bail",
     "clobber": "git checkout -b scratch && git checkout $(git branch --show-current) && git fetch origin && git reset --hard origin/$(git branch --show-current) && git clean -fdx",
     "compile": "nx run-many --target=compile --output-style=stream --nx-bail",
-    "lint": "nx run-many --target=eslint --output-style=stream --nx-bail",
+    "lint": "nx run-many --target=lint --output-style=stream --nx-bail",
     "graph": "nx graph",
     "package": "nx run-many --target=package --output-style=stream --nx-bail",
     "post-compile": "nx run-many --target=post-compile --output-style=stream --nx-bail",
@@ -26,11 +26,9 @@
     "@swc/core": "~1.5.7",
     "@swc/helpers": "~0.5.11",
     "@types/node": "^18",
-    "@typescript-eslint/eslint-plugin": "^7",
-    "@typescript-eslint/parser": "^7",
     "@vitejs/plugin-react": "^5.0.4",
     "@vitest/ui": "^4.1.12",
-    "eslint": "^8",
+    "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.8",
     "eslint-import-resolver-typescript": "^4.4.4",
     "eslint-plugin-import": "^2.32.0",
@@ -45,7 +43,9 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vite-plugin-dts": "^4.5.4",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "typescript-eslint": "^8.76.0",
+    "globals": "^17.15.0"
   },
   "peerDependencies": {
     "nx": "^24"
@@ -69,5 +69,8 @@
       "packages/website",
       "packages/infra"
     ]
+  },
+  "nx": {
+    "includedScripts": []
   }
 }

@@ -8,8 +8,13 @@
         "command": "tsc --build",
         "cwd": "packages/infra"
       },
-      "inputs": ["{projectRoot}/src/**/*.ts", "{projectRoot}/tsconfig.json"],
-      "outputs": ["{projectRoot}/lib"]
+      "inputs": [
+        "{projectRoot}/src/**/*.ts",
+        "{projectRoot}/tsconfig.json"
+      ],
+      "outputs": [
+        "{projectRoot}/lib"
+      ]
     },
     "test": {
       "executor": "nx:run-commands",
@@ -17,7 +22,7 @@
         "commands": [
           "tsc --noEmit -p tsconfig.dev.json",
           "vitest run",
-          "eslint --ext .ts,.tsx --fix --no-error-on-unmatched-pattern src test"
+          "eslint --fix --no-error-on-unmatched-pattern src test"
         ],
         "cwd": "packages/infra",
         "parallel": false
@@ -27,19 +32,24 @@
         "{projectRoot}/test/**/*.ts",
         "{projectRoot}/tsconfig.dev.json"
       ],
-      "outputs": ["{projectRoot}/coverage", "{projectRoot}/test-reports"],
-      "dependsOn": ["compile"]
+      "outputs": [
+        "{projectRoot}/coverage",
+        "{projectRoot}/test-reports"
+      ],
+      "dependsOn": [
+        "compile"
+      ]
     },
     "lint": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "eslint --ext .ts,.tsx --fix --no-error-on-unmatched-pattern src test",
+        "command": "eslint --no-error-on-unmatched-pattern src test",
         "cwd": "packages/infra"
       },
       "inputs": [
         "{projectRoot}/src/**/*.ts",
         "{projectRoot}/test/**/*.ts",
-        "{projectRoot}/.eslintrc.json"
+        "{projectRoot}/eslint.config.mjs"
       ]
     },
     "synth": {
@@ -78,7 +88,9 @@
         "command": "cdk deploy --require-approval never",
         "cwd": "packages/infra"
       },
-      "dependsOn": ["synth"]
+      "dependsOn": [
+        "synth"
+      ]
     },
     "deploy:dev": {
       "executor": "nx:run-commands",
@@ -86,7 +98,9 @@
         "command": "cdk deploy --hotswap-fallback --require-approval never",
         "cwd": "packages/infra"
       },
-      "dependsOn": ["synth"]
+      "dependsOn": [
+        "synth"
+      ]
     },
     "destroy": {
       "executor": "nx:run-commands",
@@ -101,12 +115,17 @@
         "command": "cdk diff",
         "cwd": "packages/infra"
       },
-      "dependsOn": ["synth"]
+      "dependsOn": [
+        "synth"
+      ]
     },
     "watch": {
       "executor": "nx:run-commands",
       "options": {
-        "commands": ["cdk deploy --hotswap", "cdk watch"],
+        "commands": [
+          "cdk deploy --hotswap",
+          "cdk watch"
+        ],
         "cwd": "packages/infra",
         "parallel": false
       },
@@ -128,7 +147,9 @@
         "cwd": "packages/infra",
         "parallel": false
       },
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build"
+      ]
     },
     "test:watch": {
       "executor": "nx:run-commands",
@@ -136,7 +157,16 @@
         "command": "vitest",
         "cwd": "packages/infra"
       }
+    },
+    "lint:fix": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "eslint --fix --no-error-on-unmatched-pattern src test",
+        "cwd": "packages/infra"
+      }
     }
   },
-  "implicitDependencies": ["@aws-samples/smart-product-onboarding-api-model"]
+  "implicitDependencies": [
+    "@aws-samples/smart-product-onboarding-api-model"
+  ]
 }
