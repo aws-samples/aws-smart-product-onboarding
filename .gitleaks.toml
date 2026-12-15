@@ -1,0 +1,57 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aws-account-id"
+description = "AWS account ID in an ARN or after an account key"
+regex = '''(?i)(?:arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12}):|\b(?:aws_account(?:_id)?|account(?:_id)?)\b["']?\s*[:=]\s*["']?(\d{12})\b)'''
+keywords = ["arn:aws", "account"]
+
+[[rules.allowlists]]
+description = "Test placeholder and AWS documentation example IDs"
+regexTarget = "secret"
+regexes = ['''^(000000000000|000000000001|111111111111|555555555555|123456789012)$''']
+
+# One narrow entry per fake secret found by the 2026-12-15 baseline scans: path AND value,
+# never a path or a rule on its own. Five are in the tree; the TS handler test one is history only.
+[[allowlists]]
+description = "Fake JWT in the generate-product handler test"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^packages/smart-product-onboarding/product-categorization/tests/test_generate_product_handlers\.py$''']
+regexes = ['''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ0ZXN0In0\.c2ln$''']
+
+[[allowlists]]
+description = "Fake JWT in the API common handler test"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^packages/smart-product-onboarding/api/common/tests/test_handler\.py$''']
+regexes = ['''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ0ZXN0In0\.c2ln$''']
+
+[[allowlists]]
+description = "Fake JWT in the categorization appconfig test"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^packages/smart-product-onboarding/product-categorization/tests/test_categorization_appconfig\.py$''']
+regexes = ['''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ0ZXN0In0\.c2ln$''']
+
+[[allowlists]]
+description = "Fake JWT in the deleted TS generate-product handler test (history only)"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^packages/api/handlers/typescript/test/generate-product\.test\.ts$''']
+regexes = ['''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ0ZXN0In0\.c2ln$''']
+
+[[allowlists]]
+description = "Fake JWT in the request-logging test"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^packages/smart-product-onboarding/api/handlers/test/test_request_logging\.py$''']
+regexes = ['''^eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ0ZXN0LXN1YiJ9\.c2lnbmF0dXJl$''']
+
+[[allowlists]]
+description = "Fake AWS access key ID in the ai-review redaction test"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^\.github/ai-review/tests/test_ai_review\.py$''']
+regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']

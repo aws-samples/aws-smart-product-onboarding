@@ -1,5 +1,6 @@
 {
   "name": "@aws-samples/smart-product-onboarding",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "nx run-many --target=build --output-style=stream --nx-bail",
     "clobber": "git checkout -b scratch && git checkout $(git branch --show-current) && git fetch origin && git reset --hard origin/$(git branch --show-current) && git clean -fdx",
@@ -35,6 +36,7 @@
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-prettier": "^5.5.4",
     "jsdom": "^27.4.0",
+    "lefthook": "^2.3.3",
     "npm-check-updates": "^19.0.0",
     "nx": "24.0.6",
     "prettier": "^3.6.2",
@@ -51,42 +53,6 @@
   "dependencies": {
     "aws-cdk-lib": "^2.277.0",
     "cdk-nag": "^2.37.49"
-  },
-  "pnpm": {
-    "overrides": {
-      "semver": "^7.6.2",
-      "picomatch@>=2.0.0 <3.0.0": ">=2.3.2 <3.0.0",
-      "picomatch@>=4.0.0": ">=4.0.4",
-      "flatted": ">=3.4.2",
-      "effect": ">=3.20.0",
-      "minimatch@>=3.0.0 <4.0.0": ">=3.1.4 <4.0.0",
-      "minimatch@>=5.0.0 <6.0.0": ">=5.1.8 <6.0.0",
-      "minimatch@>=9.0.0 <10.0.0": "^11.0.1",
-      "minimatch@>=10.0.0": ">=11.0.1 <12.0.0",
-      "rollup@>=4.0.0": ">=4.59.0",
-      "axios@>=1.0.0": ">=1.15.2",
-      "@isaacs/brace-expansion": ">=5.0.1",
-      "fast-xml-parser@>=4.0.0 <5.0.0": ">=4.5.5 <5.0.0",
-      "fast-xml-parser@>=5.0.0": ">=5.7.0",
-      "brace-expansion@>=1.0.0 <2.0.0": ">=1.1.21 <2.0.0",
-      "brace-expansion@>=2.0.0 <3.0.0": ">=2.1.7 <3.0.0",
-      "brace-expansion@>=5.0.0 <6.0.0": ">=5.0.12 <6.0.0",
-      "yaml@>=1.0.0 <2.0.0": ">=1.10.3 <2.0.0",
-      "yaml@>=2.0.0": ">=2.8.3",
-      "@tootallnate/once": ">=3.0.1",
-      "ajv@>=6.0.0 <7.0.0": ">=6.14.0 <7.0.0",
-      "ajv@>=7.0.0": ">=8.18.0",
-      "qs@>=6.0.0": ">=6.14.2",
-      "diff@>=4.0.0 <5.0.0": ">=4.0.4 <5.0.0",
-      "diff@>=5.0.0": ">=5.2.2",
-      "lodash@>=4.0.0": ">=4.18.0",
-      "postcss": ">=8.5.10",
-      "follow-redirects": ">=1.16.0",
-      "@smithy/config-resolver": ">=4.4.0",
-      "js-yaml@>=3.0.0 <4.0.0": ">=3.15.2 <4.0.0",
-      "js-yaml@>=4.0.0 <5.0.0": ">=4.3.2 <5.0.0",
-      "uuid@>=9.0.0 <11.1.1": "^11.1.1"
-    }
   },
   "engines": {
     "node": ">=22.19.0",

@@ -84,11 +84,12 @@ The following table provides a sample cost breakdown for deploying this solution
 - NodeJS 22.19 or later, or 24 (24 recommended, matching the pull request build)
 - Python >= 3.12 (3.14 recommended, matching the Lambda runtime) preferably with [pyenv](https://github.com/pyenv/pyenv)
 - [uv](https://docs.astral.sh/uv/) >= 0.5.0
-- Pnpm >= 8.6.3
+- pnpm 12 (the version pinned in `package.json` by `packageManager`)
 
 ```shell
 curl -LsSf https://astral.sh/uv/install.sh | sh
-npm install -g pnpm@^8.15.9 aws-cdk
+corepack enable
+npm install -g aws-cdk
 ```
 
 #### Amazon Bedrock Marketplace Model Subscriptions

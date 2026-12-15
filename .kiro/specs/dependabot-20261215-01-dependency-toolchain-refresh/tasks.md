@@ -24,48 +24,48 @@ count.
 
 ## 1. Secret scanning and pnpm 12 (one commit)
 
-- [ ] 1.1 Write `.gitleaks.toml` at the repo root with `useDefault = true`, the `aws-account-id`
+- [x] 1.1 Write `.gitleaks.toml` at the repo root with `useDefault = true`, the `aws-account-id`
   rule and the placeholder-ID allowlist from design step 1.
   _Requirements: 1.1, 1.2_
-- [ ] 1.2 Positive control: write a fixture in `$KIROCREW_SCRATCH/gitleaks-fixture/` with one
+- [x] 1.2 Positive control: write a fixture in `$KIROCREW_SCRATCH/gitleaks-fixture/` with one
   non-placeholder 12-digit ID per line in each of five forms (an ARN account field, `account:`,
   `account_id =`, `aws_account:`, `aws_account_id =`) and a line with a 12-digit version number.
   Run `gitleaks dir` on it with the repo config and confirm exactly the five ID lines are
   reported. Fix the regex if not.
   _Requirements: 1.3_
-- [ ] 1.3 Baseline: run `gitleaks git .` (full history) and `gitleaks dir .` on a clean detached
+- [x] 1.3 Baseline: run `gitleaks git .` (full history) and `gitleaks dir .` on a clean detached
   worktree of `HEAD` with no `pnpm install`, both with the repo config. Record every finding
   (rule, file, line, commit) for the PR. Confirm each is a test fake or placeholder, then add one
   narrow allowlist entry per fake secret (path plus value or line pattern, never path or rule
   alone). Re-run both scans and confirm zero findings.
   _Requirements: 1.2_
-- [ ] 1.4 Add `lefthook` as a root dev dependency and write `lefthook.yml` with the `pre-commit`
+- [x] 1.4 Add `lefthook` as a root dev dependency and write `lefthook.yml` with the `pre-commit`
   gitleaks command from design step 1, including the missing-gitleaks message.
   _Requirements: 1.4, 1.6, 1.7_
-- [ ] 1.5 Add the gitleaks step to `.github/workflows/pr-build.yml`: `fetch-depth: 0` on
+- [x] 1.5 Add the gitleaks step to `.github/workflows/pr-build.yml`: `fetch-depth: 0` on
   checkout, gitleaks 8.30.1 `linux_arm64` tarball verified against its release SHA-256 (looked
   up from the release's checksums file and pinned in the workflow), the base-commit and
   commit-count guard, and
   `gitleaks git --log-opts="$BASE..$HEAD" --config .gitleaks.toml --redact --no-banner`.
   _Requirements: 1.9, 1.10_
-- [ ] 1.6 Move to pnpm 12: add `"packageManager": "pnpm@12.29.0"` to the root `package.json`,
+- [x] 1.6 Move to pnpm 12: add `"packageManager": "pnpm@12.29.0"` to the root `package.json`,
   remove the `pnpm` field, and move all 32 overrides verbatim into `pnpm-workspace.yaml` under
   `overrides:`.
   _Requirements: 2.1, 2.2, 2.5_
-- [ ] 1.7 Move the `.npmrc` settings into `pnpm-workspace.yaml` as `resolutionMode: highest`,
+- [x] 1.7 Move the `.npmrc` settings into `pnpm-workspace.yaml` as `resolutionMode: highest`,
   `preferWorkspacePackages: true` and `linkWorkspacePackages: true`, drop `yes=true`, and delete
   `.npmrc`.
   _Requirements: 2.6_
-- [ ] 1.8 Add `allowBuilds` to `pnpm-workspace.yaml` with `true` for `@swc/core`, `esbuild`, `nx`,
+- [x] 1.8 Add `allowBuilds` to `pnpm-workspace.yaml` with `true` for `@swc/core`, `esbuild`, `nx`,
   `unrs-resolver` and `lefthook`. Confirm `pnpm --version` prints 12.29.0, then run `pnpm install`
   from an empty store (`--store-dir "$KIROCREW_SCRATCH/empty-store"`, no `node_modules`). For any
   other package it reports, set an explicit `true` or `false` and note the reason for the PR.
   Repeat until install exits 0 with no `ERR_PNPM_IGNORED_BUILDS` and leaves no placeholder entry
   in `pnpm-workspace.yaml`. Confirm `pnpm config get resolutionMode` prints `highest`.
   _Requirements: 2.3, 2.4, 2.5, 2.6_
-- [ ] 1.9 Remove `version: '9'` from `pnpm/action-setup@v4` in `pr-build.yml`.
+- [x] 1.9 Remove `version: '9'` from `pnpm/action-setup@v4` in `pr-build.yml`.
   _Requirements: 2.7_
-- [ ] 1.10 Update the README prerequisites: line 88 names pnpm 12 from `packageManager`, and line
+- [x] 1.10 Update the README prerequisites: line 88 names pnpm 12 from `packageManager`, and line
   91 stops installing pnpm 8 (`corepack enable`, or `npm install -g pnpm@12.29.0`, on its own
   line). Change `pnpm >= 8.6.3` in `.kiro/steering/tech.md` to pnpm 12.
   _Requirements: 2.8, 2.9_
