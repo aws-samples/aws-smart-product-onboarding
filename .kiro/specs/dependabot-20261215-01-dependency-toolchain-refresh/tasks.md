@@ -69,19 +69,19 @@ count.
   91 stops installing pnpm 8 (`corepack enable`, or `npm install -g pnpm@12.29.0`, on its own
   line). Change `pnpm >= 8.6.3` in `.kiro/steering/tech.md` to pnpm 12.
   _Requirements: 2.8, 2.9_
-- [ ] 1.11 Confirm the install in 1.8 wrote `.git/hooks/pre-commit` and that it runs lefthook. Then
+- [x] 1.11 Confirm the install in 1.8 wrote `.git/hooks/pre-commit` and that it runs lefthook. Then
   commit `.gitleaks.toml`, `lefthook.yml`, `.github/workflows/pr-build.yml`, `package.json`,
   `pnpm-workspace.yaml`, the deleted `.npmrc`, `pnpm-lock.yaml`, `README.md` and
   `.kiro/steering/tech.md` as the single step 1 commit. Confirm the commit output shows the
   lefthook gitleaks hook ran and passed.
   _Requirements: 1.5, 1.6, 1.11, 11.1, 11.2_
-- [ ] 1.12 Fresh-clone hook proof in `$KIROCREW_SCRATCH/hook-proof`: clone the local branch at the
+- [x] 1.12 Fresh-clone hook proof in `$KIROCREW_SCRATCH/hook-proof`: clone the local branch at the
   step 1 commit, confirm `pnpm --version` prints 12.29.0, run `pnpm install`, and confirm
   `.git/hooks/pre-commit` exists and is lefthook's. Stage a file with a non-placeholder
   `account_id = ...` and confirm the commit is refused. Then run `git commit` with a `PATH` that
   has no gitleaks and confirm the install message and a refusal. Remove the clone.
   _Requirements: 1.5, 1.6, 1.7, 1.8_
-- [ ] 1.13 Checkpoint: per-commit gate on the step 1 commit, with the infra and website `lint`
+- [x] 1.13 Checkpoint: per-commit gate on the step 1 commit, with the infra and website `lint`
   targets as the lint check
   (`pnpm exec nx run @aws-samples/smart-product-onboarding-infra:lint --output-style=stream` and
   `pnpm exec nx run @aws-samples/smart-product-onboarding-demo-website:lint --output-style=stream`).
@@ -89,32 +89,32 @@ count.
 
 ## 2. Infra jest to vitest
 
-- [ ] 2.1 Record the jest baseline: in a clean detached worktree of `origin/main`, run the infra
+- [x] 2.1 Record the jest baseline: in a clean detached worktree of `origin/main`, run the infra
   `test` target and note the file count and test count jest reports.
   _Requirements: 3.1_
-- [ ] 2.2 Add `packages/infra/vitest.config.mts` (globals, node environment, the jest `testMatch`
+- [x] 2.2 Add `packages/infra/vitest.config.mts` (globals, node environment, the jest `testMatch`
   as `include`, `clearMocks`) and set `"types": ["node", "vitest/globals"]` in
   `packages/infra/tsconfig.dev.json`.
   _Requirements: 3.1, 3.2_
-- [ ] 2.3 Change the infra `test` target in `packages/infra/project.json` to run
+- [x] 2.3 Change the infra `test` target in `packages/infra/project.json` to run
   `tsc --noEmit -p tsconfig.dev.json`, then `vitest run`, then the existing eslint `--fix`
   command, in sequence. Change `test:watch` to `vitest`.
   _Requirements: 3.2, 3.3, 3.4, 3.6_
-- [ ] 2.4 Remove `jest`, `ts-jest`, `@types/jest` and `jest-junit` from `packages/infra/package.json`,
+- [x] 2.4 Remove `jest`, `ts-jest`, `@types/jest` and `jest-junit` from `packages/infra/package.json`,
   add `vitest` in the root's range, delete `packages/infra/jest.config.js`, and run
   `pnpm install`. Run `git grep -n -i jest -- packages/infra` and confirm it finds nothing.
   (Step 3 later adds `globals.jest` to `packages/infra/eslint.config.mjs`, the one allowed
   reference; task 3.6 re-runs this search.)
   _Requirements: 3.5_
-- [ ] 2.5 Run the infra `test` target and confirm vitest reports 6 files and the test count from
+- [x] 2.5 Run the infra `test` target and confirm vitest reports 6 files and the test count from
   2.1. Positive controls in a scratch worktree: point `include` at an empty glob and confirm the
   target fails; add a type error to one test file and confirm `tsc` fails it. Remove the scratch
   worktree.
   _Requirements: 3.1, 3.2, 3.6_
-- [ ] 2.6 Start `test:watch` under `timeout 60` and confirm its output contains vitest's watch
+- [x] 2.6 Start `test:watch` under `timeout 60` and confirm its output contains vitest's watch
   prompt (`Waiting for file changes`) before the timeout ends it.
   _Requirements: 3.4_
-- [ ] 2.7 Replace Jest with Vitest in the testing line of `.kiro/steering/tech.md`, then commit
+- [x] 2.7 Replace Jest with Vitest in the testing line of `.kiro/steering/tech.md`, then commit
   step 2 (`packages/infra/` files, `pnpm-lock.yaml`, `tech.md`).
   _Requirements: 3.7, 11.1, 11.2_
 - [ ] 2.8 Checkpoint: per-commit gate on the step 2 commit, with the infra and website `lint`

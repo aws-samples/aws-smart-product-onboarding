@@ -15,7 +15,8 @@
       "executor": "nx:run-commands",
       "options": {
         "commands": [
-          "jest --passWithNoTests --updateSnapshot",
+          "tsc --noEmit -p tsconfig.dev.json",
+          "vitest run",
           "eslint --ext .ts,.tsx --fix --no-error-on-unmatched-pattern src test"
         ],
         "cwd": "packages/infra",
@@ -132,7 +133,7 @@
     "test:watch": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "jest --watch",
+        "command": "vitest",
         "cwd": "packages/infra"
       }
     }

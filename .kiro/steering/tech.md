@@ -39,7 +39,7 @@
 
 - **ESLint** - Code linting
 - **Prettier** - Code formatting
-- **Jest** - Testing framework
+- **Vitest** - Testing framework
 - **Docker** - Containerization
 - **Jupyter** - Notebooks for configuration
 
