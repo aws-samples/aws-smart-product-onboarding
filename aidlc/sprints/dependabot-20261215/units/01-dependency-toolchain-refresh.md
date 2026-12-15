@@ -146,3 +146,11 @@ When ready to implement this unit, create three implementation documents:
 3. **`tasks.md`** — Implementation task breakdown with checkpoints
 
 See the handoff reference for detailed instructions on each document.
+
+## Unit Outcome
+
+**Unit:** `aidlc/sprints/dependabot-20261215/units/01-dependency-toolchain-refresh.md`
+**Status:** Done
+**Shipped:** pnpm 12.29.0 with gitleaks/lefthook, eslint 9 flat config, infra tests on vitest 4, and a regenerated lockfile with two minimatch overrides. `pr-build` now runs the infra test, root lint, and a tracked-diff guard. The main-then-branch sandbox deployment and both authenticated smoke runs passed.
+**PR:** See the pull request opened from this branch to `main`.
+**Drift from the unit definition:** None. `glob` was absent from the regenerated tree, so its conditional override was not needed.
