@@ -37,7 +37,8 @@
         "{projectRoot}/test-reports"
       ],
       "dependsOn": [
-        "compile"
+        "compile",
+        "amzn-smart-product-onboarding-api-python-handlers:build"
       ]
     },
     "lint": {
