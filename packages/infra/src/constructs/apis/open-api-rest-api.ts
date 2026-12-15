@@ -27,8 +27,10 @@ const HTTP_METHODS = [
   "trace",
 ] as const;
 
-export interface OpenApiRestApiProps
-  extends Omit<SpecRestApiProps, "apiDefinition"> {
+export interface OpenApiRestApiProps extends Omit<
+  SpecRestApiProps,
+  "apiDefinition"
+> {
   /**
    * Path to the bundled OpenAPI definition (JSON).
    */
