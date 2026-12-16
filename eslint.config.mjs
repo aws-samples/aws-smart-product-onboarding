@@ -52,7 +52,13 @@ const typedRules = {
 };
 
 export default defineConfig([
-  globalIgnores(["packages/**", "dist/**", "**/dist/**", "**/coverage/**"]),
+  globalIgnores([
+    "packages/**",
+    "dist/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/.venv/**",
+  ]),
   importPlugin.flatConfigs.typescript,
   prettierRecommended,
   {
