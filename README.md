@@ -88,9 +88,10 @@ The following table provides a sample cost breakdown for deploying this solution
 
 ```shell
 curl -LsSf https://astral.sh/uv/install.sh | sh
-corepack enable
-npm install -g aws-cdk
+npm install -g pnpm@12 aws-cdk
 ```
+
+The `packageManager` field in `package.json` pins the exact pnpm version, so the global install only needs the major version.
 
 #### Amazon Bedrock Marketplace Model Subscriptions
 
