@@ -186,71 +186,71 @@ count.
 
 ## 4. Lockfile regeneration, override trim and audit
 
-- [ ] 4.1 In `$KIROCREW_SCRATCH/override-trial` (detached worktree of the step 3 commit), empty
+- [x] 4.1 In `$KIROCREW_SCRATCH/override-trial` (detached worktree of the step 3 commit), empty
   `overrides:`, delete `pnpm-lock.yaml`, run `pnpm install`, and run `pnpm audit --json`.
   _Requirements: 6.2_
-- [ ] 4.2 For each advisory still reported, add the narrowest override that moves the package to
+- [x] 4.2 For each advisory still reported, add the narrowest override that moves the package to
   its first patched version inside its parent's pinned range, run `pnpm install`, and re-audit,
   until the audit is clean or only unfixable findings remain. Record each kept override with the
   package that pins the vulnerable version and the advisory.
   _Requirements: 6.2, 6.5_
-- [ ] 4.3 In the trial tree, run `pnpm why cross-spawn`, `pnpm why minimatch`, `pnpm why effect`
+- [x] 4.3 In the trial tree, run `pnpm why cross-spawn`, `pnpm why minimatch`, `pnpm why effect`
   and `pnpm why glob`, and confirm no cross-spawn < 7.1.1, no minimatch >= 11.0.6 <= 11.0.9 and no
   effect <= 3.22.0.
   _Requirements: 6.3_
-- [ ] 4.4 If `pnpm why glob` shows glob <= 14.0.5: add `glob@<=14.0.5: ">=14.0.6"`, run
+- [x] 4.4 If `pnpm why glob` shows glob <= 14.0.5: add `glob@<=14.0.5: ">=14.0.6"`, run
   `pnpm install`, confirm with `pnpm why glob` that only glob >= 14.0.6 remains, then run
   `pnpm test` and `pnpm lint` in the trial tree. If they fail, remove the override, run
   `pnpm install`, confirm `pnpm why glob` shows the earlier resolution, and note that #604 will be
   dismissed after merge (task 6.4). If glob <= 14.0.5 is absent, skip this task and say so in the
   PR.
   _Requirements: 6.4_
-- [ ] 4.5 On the branch, write the final override set to `pnpm-workspace.yaml`, delete
+- [x] 4.5 On the branch, write the final override set to `pnpm-workspace.yaml`, delete
   `pnpm-lock.yaml`, run `pnpm install` once, then repeat 4.3 and `pnpm audit` on the branch and
   confirm the same result as the trial. Remove the trial worktree.
   _Requirements: 6.1, 6.2, 6.3, 6.5_
-- [ ] 4.6 Commit step 4 (`pnpm-workspace.yaml`, `pnpm-lock.yaml`).
+- [x] 4.6 Commit step 4 (`pnpm-workspace.yaml`, `pnpm-lock.yaml`).
   _Requirements: 11.1, 11.2_
-- [ ] 4.7 Checkpoint: per-commit gate on the step 4 commit with root `pnpm lint`, plus
+- [x] 4.7 Checkpoint: per-commit gate on the step 4 commit with root `pnpm lint`, plus
   `pnpm audit` in the gate tree.
   _Requirements: 6.5, 11.3_
 
 ## 5. CI gaps closed and end-to-end proof
 
-- [ ] 5.1 Add three steps to `pr-build.yml` after "Build and test the website":
+- [x] 5.1 Add three steps to `pr-build.yml` after "Build and test the website":
   `pnpm exec nx run @aws-samples/smart-product-onboarding-infra:test --output-style=stream`,
   `pnpm lint`, and the `git diff --exit-code` check from design step 5. Keep every existing step.
   Commit.
   _Requirements: 5.5, 7.1, 11.1_
-- [ ] 5.2 Checkpoint: per-commit gate on the step 5 commit with root `pnpm lint`.
+- [x] 5.2 Checkpoint: per-commit gate on the step 5 commit with root `pnpm lint`.
   _Requirements: 11.3_
-- [ ] 5.3 `git fetch`, record `MAIN_SHA=$(git rev-parse origin/main)`, and check
+- [x] 5.3 `git fetch`, record `MAIN_SHA=$(git rev-parse origin/main)`, and check
   `git merge-base --is-ancestor "$MAIN_SHA" HEAD`. If it fails, rebase onto `origin/main`; if the
   new main commits touch a `package.json` or `pnpm-lock.yaml`, also redo 4.5. Re-run the per-commit
   gates for the rebased commits, record the rebase in `divergences.md`, and repeat this task.
   _Requirements: 6.6, 6.7, 8.4_
-- [ ] 5.4 Write `$KIROCREW_SCRATCH/template-diff/normalise.jq` from design step 5, replacing 64-hex
+- [x] 5.4 Write `$KIROCREW_SCRATCH/template-diff/normalise.jq` from design step 5, replacing 64-hex
   runs only in asset locations. In clean worktrees at `MAIN_SHA` and the branch head, run
   `pnpm install --frozen-lockfile` and the infra `synth` target with every AWS credential variable
   and `CDK_DEFAULT_ACCOUNT` unset.
   _Requirements: 8.1_
-- [ ] 5.5 Normalisation controls: copy the main template, change a 64-hex value in a non-asset
+- [x] 5.5 Normalisation controls: copy the main template, change a 64-hex value in a non-asset
   property, and confirm the normalised diff shows it. List every 64-hex run left in the normalised
   branch template with its JSON path and confirm none is an asset hash the program missed; extend
   the program if one is.
   _Requirements: 8.1, 8.3_
-- [ ] 5.6 Check `git merge-base --is-ancestor "$MAIN_SHA" HEAD` again (go back to 5.3 if main
+- [x] 5.6 Check `git merge-base --is-ancestor "$MAIN_SHA" HEAD` again (go back to 5.3 if main
   moved), then `diff -u` the normalised templates and classify every remaining difference by cause
   for the PR. Stop and ask if a difference changes a resource beyond what the library version
   explains.
   _Requirements: 8.2, 8.4_
-- [ ] 5.7 Sandbox access: ask the developer for the sandbox account if it has not been given in
+- [x] 5.7 Sandbox access: ask the developer for the sandbox account if it has not been given in
   this chat, get credentials for it, and confirm `aws sts get-caller-identity` matches it in
   us-east-1. Read the stack outputs `ConfigurationBucket`, `UserPool` and `UserPoolClient`, and
   confirm `getBranchPrefix` is empty in both worktrees so both deploys target the stack
   `smart-product-onboarding`.
   _Requirements: 10.1_
-- [ ] 5.8 Write the smoke tooling in `$KIROCREW_SCRATCH/smoke/` (outside the repo): a Playwright
+- [x] 5.8 Write the smoke tooling in `$KIROCREW_SCRATCH/smoke/` (outside the repo): a Playwright
   script (Playwright installed there) that loads `http://127.0.0.1:4173`, waits for the sign-in
   email field, optionally signs in with credentials from environment variables and waits for the
   signed-in view, and fails on any console `error` or `pageerror`. Also write an API script that
@@ -258,12 +258,12 @@ count.
   `uploadFile` and its presigned URL, and calls `generateProduct` with the object keys and
   `metadata.txt`, passing on a 200 with non-empty title and description.
   _Requirements: 9.2, 10.3_
-- [ ] 5.9 Website smoke on the branch: copy `s3://<ConfigurationBucket>/frontend/runtime-config.json`
+- [x] 5.9 Website smoke on the branch: copy `s3://<ConfigurationBucket>/frontend/runtime-config.json`
   into `packages/website/public/` (already gitignored; confirm `git status` stays clean), build the
   website, run `vite preview --host 127.0.0.1 --port 4173 --strictPort`, run the Playwright script
   without sign-in, and stop the server.
   _Requirements: 9.1, 9.2_
-- [ ] 5.10 Write the deploy-and-smoke driver `$KIROCREW_SCRATCH/smoke/run.sh` with `set +x`, all
+- [x] 5.10 Write the deploy-and-smoke driver `$KIROCREW_SCRATCH/smoke/run.sh` with `set +x`, all
   output sent to `$KIROCREW_SCRATCH/smoke/run.log`, and these steps: ancestry check, deploy
   `MAIN_SHA` from its clean worktree, create the temporary Cognito user with a generated password
   held in a shell variable, set an `EXIT` trap that deletes the user and then runs the password
@@ -272,30 +272,30 @@ count.
   build, then the API script), ancestry check, deploy the branch over the same stack, smoke run 2
   on the branch's build. On a main smoke failure, stop before the branch deploy.
   _Requirements: 8.4, 10.2, 10.4, 10.5, 10.6_
-- [ ] 5.11 Run the driver. Afterwards confirm `admin-get-user` returns `UserNotFoundException` for
+- [x] 5.11 Run the driver. Afterwards confirm `admin-get-user` returns `UserNotFoundException` for
   the temporary user and that the password sweep reported zero counts, whether the smoke runs
   passed or failed. Leave the stack up.
   _Requirements: 10.2, 10.3, 10.5, 10.6, 10.7_
-- [ ] 5.12 Run the `aidlc-sprint-builder/aidlc-unit-completion` skill for this unit and keep its
+- [x] 5.12 Run the `aidlc-sprint-builder/aidlc-unit-completion` skill for this unit and keep its
   result for the PR.
   _Requirements: 12.1_
-- [ ] 5.13 Draft the PR description in `$KIROCREW_SCRATCH/pr-body.md` from `run.log` and the
+- [x] 5.13 Draft the PR description in `$KIROCREW_SCRATCH/pr-body.md` from `run.log` and the
   recorded results. It covers the gitleaks baseline findings and allowlist entries, the build
   allowlist and `.npmrc` decisions, the jest and vitest counts, preset-level lint differences,
   each kept override with its reason, the `pnpm audit` output, the glob outcome, the template-diff
   classification, both smoke runs, the unit-completion result, and the dropped coverage and JUnit
   output.
   _Requirements: 2.3, 6.2, 6.5, 8.2, 10.8, 12.1_
-- [ ] 5.14 Secrets sweep: with the account ID passed as an argument and never written to a file,
+- [x] 5.14 Secrets sweep: with the account ID passed as an argument and never written to a file,
   confirm zero counts from `git grep -cF` over the tracked tree,
   `git log -p --format=%B origin/main..HEAD | grep -cF`, and `grep -cF` over
   `$KIROCREW_SCRATCH/pr-body.md`. Separately run
   `gitleaks git --log-opts="origin/main..HEAD"` with the repo config and confirm no findings.
   _Requirements: 1.12, 1.13, 10.8, NFR-4_
-- [ ] 5.15 Push the build branch by its literal name, then open the PR to main with
+- [x] 5.15 Push the build branch by its literal name, then open the PR to main with
   `gh pr create --body-file "$KIROCREW_SCRATCH/pr-body.md"`.
   _Requirements: 10.8, 12.1_
-- [ ] 5.16 Checkpoint: watch `pr-build` on the PR until it finishes. Confirm it is green and that
+- [x] 5.16 Checkpoint: watch `pr-build` on the PR until it finishes. Confirm it is green and that
   the log shows the gitleaks range guard, the gitleaks scan, the infra test, `pnpm lint` (with the
   three targets) and the `git diff --exit-code` check all ran. Fix and push again on a failure.
   _Requirements: 1.9, 1.10, 5.5, 7.1, 7.2, NFR-3_
@@ -341,4 +341,23 @@ count.
   turns on a rule eslint 8 did not enforce.
 - Step 3 root project: `project.json` also made Nx infer the root package.json scripts as
   targets, so root `build`/`test` recursed. `"nx": {"includedScripts": []}` leaves only `lint`.
+- Step 4 override trim: with `overrides: {}` and a fresh lockfile the audit reported only five
+  minimatch advisories. Two range overrides to `>=11.0.10 <12.0.0` clear all five and alert
+  #603's range; the other 30 old overrides are unneeded (cross-spawn resolves 7.1.2, effect
+  3.22.6). `pnpm why glob` is empty in the regenerated tree, so task 4.4 was skipped and #604 is
+  not a dismissal. Trial and branch lockfiles are byte-identical; `pnpm audit` exits 0.
+- Step 4 prettier: the fresh lockfile resolved prettier 3.10.3 (was 3.6.2), whose formatting
+  failed lint on four source files. All four were formatted with 3.10.3 and included in the step
+  4 commit; no lint rule changed.
+- Step 4 gate: the first cold `pnpm build` across all 8 projects timed out the infra CDK suites at
+  the 120s test/hook limit. A rerun passed, then the full gate passed (build, 7-project test, the
+  three lint targets, `pnpm audit`, `git diff --exit-code`). A cold gate in step 5 may need one
+  rerun the same way.
+- Step 5 template baseline: main's `package.json` pnpm overrides are not read by pnpm 12, so the
+  baseline was installed with `pnpm@10.34.10 install --frozen-lockfile` and synthesized with that
+  version; the branch used pnpm 12.29.0. The source and lockfile stayed unchanged.
+- Step 5 CI: `infra:test` initially depended only on `compile`, so the PR job had no
+  `api/handlers/dist/lambda` assets and all CDK suites failed. The test target now depends on
+  `amzn-smart-product-onboarding-api-python-handlers:build`; the clean CI-fix gate and PR #163's
+  `pr-build` passed.
 

@@ -68,3 +68,55 @@ clean gate failed on `@aws-samples/smart-product-onboarding:build`.
 Done: root `package.json` sets `"nx": {"includedScripts": []}`. `nx show project
 @aws-samples/smart-product-onboarding --json` now lists only `lint`, `pnpm test` runs 7 projects,
 and the clean gate passes.
+
+## Step 4 override target outside the parent's pin
+
+Plan: add the narrowest override that moves a vulnerable package to its first patched version
+inside its parent's pinned range.
+
+Found: the parents pin exact vulnerable versions (syncpack 13.0.4 -> minimatch 9.0.5, nx and
+@nx/devkit 24.0.6 -> 10.2.5), or a range whose latest minor is still vulnerable
+(@vue/language-core 2.2 -> ^9.0.3 resolves 9.0.9). The 9.x advisories are patched in 9.0.7, but
+GHSA-g3hv (>=7 <11.0.1) and GHSA-c859 (>=7.4 <=11.0.7) still cover 9.0.9, and open Dependabot
+alert #603 covers 11.0.6-11.0.9, so no allowed version exists inside the 9.x/10.x pins.
+
+Done: `minimatch@>=9.0.0 <10.0.0` and `minimatch@>=10.0.0 <11.0.0` both override to
+`>=11.0.10 <12.0.0` (resolves 11.0.13), the same cross-major move the old override set made.
+`pnpm audit` reports no findings and `pnpm why minimatch` shows only 3.1.5, 5.1.9 and 11.0.13.
+The fresh lockfile also moved prettier 3.6.2 -> 3.10.3, which failed the website and infra lint
+on four source files. They were formatted with 3.10.3 and amended into the step 4 commit so
+the per-commit gate runs green; no lint rule changed.
+
+## Step 5 clean gate: serialize CDK tests on the shared host
+
+Plan: run the per-commit gate with the default Nx and Vitest parallelism.
+
+Found: on the shared 4-CPU host, six concurrent CDK synthesis suites each exceeded the 120s test
+limit, and the website's 5s tests flaked under the same load. A single infra suite took 111s alone.
+
+Done: the clean gate at 3251c2f passed with `NX_PARALLEL=1` and `VITEST_MAX_WORKERS=1`: install,
+build, all 7 test projects, root/infra/website lint, and `git diff --exit-code`. The scheduling
+change is local to the gate; no code or test configuration changed.
+
+## Step 5 baseline install: main needs pnpm 10
+
+Plan: install main and the branch with `pnpm install --frozen-lockfile` under the active pnpm 12.
+
+Found: main predates the pnpm 12 move and keeps its overrides in `package.json`, which pnpm
+12.29.0 and 11.29.1 reject as a frozen-lockfile config mismatch before synthesis.
+
+Done: the baseline worktree used `pnpm@10.34.10 install --frozen-lockfile` and the same version
+for `nx synth`, with AWS credential variables and `CDK_DEFAULT_ACCOUNT` unset. Main's source and
+lockfile were unchanged; the branch used pnpm 12.29.0.
+
+## Step 5 CI: infra tests need the Lambda assets built
+
+Plan: add the infra test target to `pr-build` after the website build.
+
+Found: the website build does not build the Python handler package, so the clean PR runner had
+no `packages/smart-product-onboarding/api/handlers/dist/lambda`. All six CDK suites failed with
+`CannotFindAsset`, even though local gates passed after a full build.
+
+Done: `packages/infra/project.json` gives the test target a dependency on
+`amzn-smart-product-onboarding-api-python-handlers:build`. The clean CI-fix gate passed all 28
+infra tests and lint, and PR #163's `pr-build` is green.
