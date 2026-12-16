@@ -1,8 +1,8 @@
 # Requirements: Dependency toolchain refresh
 
-Unit: `/local/home/strunkjd/workplace/aws-smart-product-onboarding-wt-dependabot-20261215-01-dependency-toolchain-refresh/aidlc/sprints/dependabot-20261215/units/01-dependency-toolchain-refresh.md`
+Unit: [aidlc/sprints/dependabot-20261215/units/01-dependency-toolchain-refresh.md](../../../aidlc/sprints/dependabot-20261215/units/01-dependency-toolchain-refresh.md)
 (sprint `dependabot-20261215`, no `contracts.md`). Decision evidence is in
-`aidlc/sprints/dependabot-20261215/elaboration-log.md`.
+[aidlc/sprints/dependabot-20261215/elaboration-log.md](../../../aidlc/sprints/dependabot-20261215/elaboration-log.md).
 
 ## Goal
 

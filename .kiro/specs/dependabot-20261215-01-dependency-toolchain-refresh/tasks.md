@@ -1,7 +1,7 @@
 # Tasks: Dependency toolchain refresh
 
-Spec: `requirements.md` and `design.md` in this folder. Unit:
-`/local/home/strunkjd/workplace/aws-smart-product-onboarding-wt-dependabot-20261215-01-dependency-toolchain-refresh/aidlc/sprints/dependabot-20261215/units/01-dependency-toolchain-refresh.md`.
+Spec: [requirements.md](requirements.md) and [design.md](design.md) in this folder. Unit:
+[aidlc/sprints/dependabot-20261215/units/01-dependency-toolchain-refresh.md](../../../aidlc/sprints/dependabot-20261215/units/01-dependency-toolchain-refresh.md).
 
 ## Autonomy contract
 
