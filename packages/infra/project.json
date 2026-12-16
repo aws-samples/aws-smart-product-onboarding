@@ -155,7 +155,7 @@
     "test:watch": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "vitest",
+        "command": "vitest --watch",
         "cwd": "packages/infra"
       }
     },
