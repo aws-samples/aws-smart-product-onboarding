@@ -39,7 +39,7 @@
 
 - **ESLint** - Code linting
 - **Prettier** - Code formatting
-- **Jest** - Testing framework
+- **Vitest** - Testing framework
 - **Docker** - Containerization
 - **Jupyter** - Notebooks for configuration
 
@@ -107,6 +107,6 @@ pnpm dev
 - Node.js 22.19 or later, or 24
 - Python >= 3.12
 - uv >= 0.5.0 - Python package and project manager
-- pnpm >= 8.6.3
+- pnpm 12
 - AWS CLI configured
 - Docker Desktop

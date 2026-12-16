@@ -1,5 +1,19 @@
-
 packages:
   - packages/api/generated/types/typescript
   - packages/website
   - packages/infra
+
+resolutionMode: highest
+preferWorkspacePackages: true
+linkWorkspacePackages: true
+
+allowBuilds:
+  "@swc/core": true
+  esbuild: true
+  nx: true
+  unrs-resolver: true
+  lefthook: true
+
+overrides:
+  "minimatch@>=9.0.0 <10.0.0": ">=11.0.10 <12.0.0"
+  "minimatch@>=10.0.0 <11.0.0": ">=11.0.10 <12.0.0"

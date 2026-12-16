@@ -17,8 +17,10 @@ import { Construct } from "constructs";
 /**
  * Options for the CreateBatchExecutionFunction construct
  */
-export interface CreateBatchExecutionFunctionProps
-  extends Omit<FunctionProps, "code" | "handler" | "runtime"> {}
+export interface CreateBatchExecutionFunctionProps extends Omit<
+  FunctionProps,
+  "code" | "handler" | "runtime"
+> {}
 
 /**
  * Lambda function construct which points to the python implementation of CreateBatchExecution
@@ -55,8 +57,10 @@ export class CreateBatchExecutionFunction extends Function {
 /**
  * Options for the DownloadFileFunction construct
  */
-export interface DownloadFileFunctionProps
-  extends Omit<FunctionProps, "code" | "handler" | "runtime"> {}
+export interface DownloadFileFunctionProps extends Omit<
+  FunctionProps,
+  "code" | "handler" | "runtime"
+> {}
 
 /**
  * Lambda function construct which points to the python implementation of DownloadFile
@@ -89,8 +93,10 @@ export class DownloadFileFunction extends Function {
 /**
  * Options for the GetBatchExecutionFunction construct
  */
-export interface GetBatchExecutionFunctionProps
-  extends Omit<FunctionProps, "code" | "handler" | "runtime"> {}
+export interface GetBatchExecutionFunctionProps extends Omit<
+  FunctionProps,
+  "code" | "handler" | "runtime"
+> {}
 
 /**
  * Lambda function construct which points to the python implementation of GetBatchExecution
@@ -127,8 +133,10 @@ export class GetBatchExecutionFunction extends Function {
 /**
  * Options for the ListBatchExecutionsFunction construct
  */
-export interface ListBatchExecutionsFunctionProps
-  extends Omit<FunctionProps, "code" | "handler" | "runtime"> {}
+export interface ListBatchExecutionsFunctionProps extends Omit<
+  FunctionProps,
+  "code" | "handler" | "runtime"
+> {}
 
 /**
  * Lambda function construct which points to the python implementation of ListBatchExecutions
@@ -165,8 +173,10 @@ export class ListBatchExecutionsFunction extends Function {
 /**
  * Options for the UploadFileFunction construct
  */
-export interface UploadFileFunctionProps
-  extends Omit<FunctionProps, "code" | "handler" | "runtime"> {}
+export interface UploadFileFunctionProps extends Omit<
+  FunctionProps,
+  "code" | "handler" | "runtime"
+> {}
 
 /**
  * Lambda function construct which points to the python implementation of UploadFile

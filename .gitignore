@@ -42,7 +42,7 @@ __pycache__
 !/src/
 /lib
 dist/
-!/.eslintrc.json
+!/eslint.config.mjs
 .nx/*
 !.nx/plugins
 !/nx.json

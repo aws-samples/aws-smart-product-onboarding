@@ -48,12 +48,7 @@ export interface FlowImage {
 }
 
 export type GenStatus =
-  | "idle"
-  | "preparing"
-  | "uploading"
-  | "generating"
-  | "done"
-  | "error";
+  "idle" | "preparing" | "uploading" | "generating" | "done" | "error";
 export type StageStatus = "idle" | "running" | "done" | "error";
 export interface Stages {
   metaclass: StageStatus;
@@ -359,15 +354,15 @@ export function useProductFlow({
         ACCEPTED_IMAGE_TYPES.includes(f.type),
       );
       const room = MAX_IMAGES - imagesRef.current.length;
-      const added = accepted.slice(0, Math.max(0, room)).map(
-        (file): FlowImage => ({
+      const added = accepted
+        .slice(0, Math.max(0, room))
+        .map((file): FlowImage => ({
           id: newId(),
           name: file.name,
           type: file.type,
           url: URL.createObjectURL(file),
           file,
-        }),
-      );
+        }));
       imagesRef.current = [...imagesRef.current, ...added];
       setImages((all) => [...all, ...added]);
       added.forEach((img) => {

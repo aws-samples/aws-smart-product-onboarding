@@ -11,9 +11,31 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
         with:
-          version: '9'
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          curl -fsSL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz
+          echo "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+      - name: Scan the PR commits for secrets
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          git cat-file -e "$BASE^{commit}" || { echo "base commit $BASE is missing from the checkout"; exit 1; }
+          COUNT=$(git rev-list --count "$BASE..$HEAD")
+          [ "$COUNT" = "$COMMITS" ] || { echo "expected $COMMITS commits in $BASE..$HEAD, found $COUNT"; exit 1; }
+          # git log omits merge patches by default; -m includes each merge parent's diff,
+          # so a secret saved only while resolving a conflict is scanned too.
+          gitleaks git --log-opts="-m $BASE..$HEAD" --config .gitleaks.toml --redact --no-banner
+          # Commit messages are not part of the patches gitleaks git scans; scan them too.
+          git log --format=%B "$BASE..$HEAD" | gitleaks stdin --config .gitleaks.toml --redact --no-banner
+      - name: Regression-test the PR secret scans
+        run: python3 -m unittest discover -s .github/gitleaks/tests -v
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -43,6 +65,12 @@ jobs:
           git diff --exit-code -- packages/website/src/api/schema.d.ts
       - name: Build and test the website
         run: npx nx run @aws-samples/smart-product-onboarding-demo-website:build
+      - name: Test the infrastructure
+        run: pnpm exec nx run @aws-samples/smart-product-onboarding-infra:test --output-style=stream
+      - name: Lint the repository
+        run: pnpm lint
+      - name: Check that tests and lint left no tracked change
+        run: git diff --exit-code || { echo "lint or test modified tracked files"; exit 1; }
       - name: CDK Synth
         run: npx nx run @aws-samples/smart-product-onboarding-infra:synth
 

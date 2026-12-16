@@ -37,7 +37,7 @@ junit.xml
 !/src/
 /lib
 /dist/
-!/.eslintrc.json
+!/eslint.config.mjs
 /assets/
 !/cdk.json
 /cdk.out/

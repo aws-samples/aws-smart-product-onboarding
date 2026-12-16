@@ -1,0 +1,13 @@
+{
+  "name": "@aws-samples/smart-product-onboarding",
+  "root": ".",
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "eslint .",
+        "cwd": "{workspaceRoot}"
+      }
+    }
+  }
+}

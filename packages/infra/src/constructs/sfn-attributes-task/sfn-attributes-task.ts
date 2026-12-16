@@ -26,7 +26,9 @@ export interface AttributeExtractionTaskFunctionProps {
   timeout?: Duration;
 }
 
-export class AttributeExtractionTaskFunction extends lambda.DockerImageFunction {
+export class AttributeExtractionTaskFunction
+  extends lambda.DockerImageFunction
+{
   constructor(
     scope: Construct,
     id: string,
