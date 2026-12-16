@@ -84,5 +84,26 @@ class MergeResolutionScanTest(GitleaksScanTestCase):
         self.assertIn("leaks found", output)
 
 
+class CommitMessageScanTest(GitleaksScanTestCase):
+    """A secret pasted only into a commit message must fail the message scan."""
+
+    def test_message_only_secret_is_found_by_message_scan(self):
+        self.commit_file("file.txt", "base\n", "base")
+        base = git(self.repo, "rev-parse", "HEAD")
+        self.commit_file("file.txt", "change\n", f"clean subject\n\ndeploy key {FAKE_AWS_KEY}\n")
+        head = git(self.repo, "rev-parse", "HEAD")
+
+        # Positive control: gitleaks git reads patches, not commit messages.
+        code, output = gitleaks(self.repo, "git", f"--log-opts=-m {base}..{head}")
+        self.assertEqual(code, 0, output)
+        self.assertIn("no leaks found", output)
+
+        # The workflow's message scan must fail on the same range.
+        messages = git(self.repo, "log", "--format=%B", f"{base}..{head}")
+        code, output = gitleaks(self.repo, "stdin", stdin=messages)
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("leaks found", output)
+
+
 if __name__ == "__main__":
     unittest.main()

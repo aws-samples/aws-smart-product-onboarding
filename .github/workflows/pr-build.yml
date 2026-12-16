@@ -31,6 +31,8 @@ jobs:
           # git log omits merge patches by default; -m includes each merge parent's diff,
           # so a secret saved only while resolving a conflict is scanned too.
           gitleaks git --log-opts="-m $BASE..$HEAD" --config .gitleaks.toml --redact --no-banner
+          # Commit messages are not part of the patches gitleaks git scans; scan them too.
+          git log --format=%B "$BASE..$HEAD" | gitleaks stdin --config .gitleaks.toml --redact --no-banner
       - name: Regression-test the PR secret scans
         run: python3 -m unittest discover -s .github/gitleaks/tests -v
       - uses: pnpm/action-setup@v4
