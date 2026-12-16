@@ -55,3 +55,10 @@ condition = "AND"
 regexTarget = "secret"
 paths = ['''^\.github/ai-review/tests/test_ai_review\.py$''']
 regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']
+
+[[allowlists]]
+description = "Fake AWS access key ID in the gitleaks scan regression test"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^\.github/gitleaks/tests/test_gitleaks_scans\.py$''']
+regexes = ['''^AKIAABCDEFGHIJKLMNOP$''']
