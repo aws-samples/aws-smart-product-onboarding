@@ -26,6 +26,13 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 ENV_TRUSTED = "branch-env-auto"
 ENV_APPROVAL = "branch-env-approval"
+REASONS = [
+    "the PR head is not in this repository (fork)",
+    "the author is a bot",
+    "permission lookup for the author failed",
+    "the author needs write or admin permission",
+    "same-repository PR by a user with write or admin permission",
+]
 
 
 def gh_get(path: str):
@@ -83,6 +90,19 @@ def decide(repo: str, pr_number: str, sha: str, get=gh_get) -> dict:
     }
 
 
+def render(out: dict) -> list[str]:
+    """Output lines built only from literals and re-validated inputs, so nothing from an API response is echoed."""
+    trusted = out["trusted"] == "true"
+    reasons = [r for r in REASONS if r == out["reason"]]
+    return [
+        "trusted=" + ("true" if trusted else "false"),
+        "environment=" + (ENV_TRUSTED if trusted else ENV_APPROVAL),
+        "head_sha=" + "".join(c for c in out["head_sha"] if c in "0123456789abcdef"),
+        "pr=" + str(int(out["pr"])),
+        "reason=" + (reasons[0] if reasons else "unknown"),
+    ]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
@@ -94,7 +114,7 @@ def main(argv=None) -> int:
     except (ValueError, urllib.error.HTTPError) as e:
         print(f"gate: refused: {e}", file=sys.stderr)
         return 1
-    lines = [f"{k}={v}" for k, v in out.items()]
+    lines = render(out)
     print("\n".join(lines))
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:

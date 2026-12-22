@@ -56,6 +56,13 @@ class GateTests(unittest.TestCase):
         self.assertEqual(out["environment"], "branch-env-auto")
         self.assertEqual(out["head_sha"], SHA)
 
+    def test_render_outputs(self):
+        self.assertEqual(gate.render(self.decide()), ["trusted=true", "environment=branch-env-auto", f"head_sha={SHA}", "pr=12",
+                         "reason=same-repository PR by a user with write or admin permission"])
+        self.assertIn("trusted=false", gate.render(self.decide(head_repo="x/y")))
+        for kw in (dict(head_repo="x/y"), dict(user="d[bot]", utype="Bot"), dict(permission="read"), dict(lookup_error=500)):
+            self.assertNotIn("unknown", gate.render(self.decide(**kw))[-1])
+
     def test_admin_is_trusted(self):
         self.assertEqual(self.decide(permission="admin")["trusted"], "true")
 
