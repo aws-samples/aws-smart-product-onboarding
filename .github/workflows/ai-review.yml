@@ -67,3 +67,5 @@ jobs:
       pr-number: ${{ github.event.pull_request.number }}
       head-sha: ${{ github.event.pull_request.head.sha }}
       trusted-ref: ${{ needs.reviewer.outputs.ref }}
+    secrets:
+      AI_REVIEW_ROLE_ARN: ${{ secrets.AI_REVIEW_ROLE_ARN }}

@@ -120,6 +120,10 @@ class Hardening(unittest.TestCase):
         self.assertIn("role-to-assume: ${{ secrets.AI_REVIEW_ROLE_ARN }}", LANE)
         # a variable is printed in the public run logs; the secret is masked
         self.assertNotIn("vars.AI_REVIEW_ROLE_ARN", LANE + PR + COMMAND + DISPATCH)
+        # an environment secret reaches a reusable workflow only when the caller passes it by name
+        for caller in (PR, DISPATCH):
+            self.assertIn("AI_REVIEW_ROLE_ARN: ${{ secrets.AI_REVIEW_ROLE_ARN }}", caller)
+            self.assertNotIn("secrets: inherit", caller)
         self.assertNotRegex(LANE + PR + COMMAND + DISPATCH, r"\d{12}")
 
     def test_iam_policy_covers_exactly_the_lane_models(self):

@@ -22,6 +22,10 @@ on:
         description: The commit the reviewer scripts and prompts are checked out from.
         type: string
         required: true
+    secrets:
+      # Set on the ai-review environment. Callers pass it by name; when it is unset the lane skips.
+      AI_REVIEW_ROLE_ARN:
+        required: false
 
 permissions: {}
 

@@ -64,3 +64,5 @@ jobs:
       pr-number: ${{ fromJSON(needs.check-inputs.outputs.pr-number) }}
       head-sha: ${{ inputs.head-sha }}
       trusted-ref: ${{ github.sha }}
+    secrets:
+      AI_REVIEW_ROLE_ARN: ${{ secrets.AI_REVIEW_ROLE_ARN }}
