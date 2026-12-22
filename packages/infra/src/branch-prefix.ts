@@ -26,28 +26,32 @@ export function getBranchPrefix(node: Node): string {
   return branch.replace(/[^a-zA-Z0-9-]/g, "-") + "-";
 }
 
-const OWNER = "aws-latam-pace";
-const DEFAULT_REVIEW_DATE = "2027-06-30";
-
 /**
- * Tags every resource under `scope` so the account's lifecycle rules and the
- * branch environment reaper can find them. The demo is long-lived; branch
- * environments are ephemeral and carry `spo:env=pr-<n>` and `spo:pr=<n>`.
+ * Tags every resource under `scope`. `spo:env`, `spo:pr` and `pace:lifecycle`
+ * are functional: the branch environment reaper selects stacks by them. Branch
+ * environments carry `spo:env=pr-<n>`, `spo:pr=<n>` and `pace:lifecycle=ephemeral`;
+ * the demo carries `spo:env=demo`.
+ *
+ * `owner`, `purpose` and `pace:review-date` come from the `owner`, `purpose` and
+ * `reviewDate` context values (`-c owner=...`) and are added only when set.
  */
 export function applyEnvTags(scope: IConstruct, branchPrefix: string): void {
   const tags = Tags.of(scope);
-  const reviewDate =
-    scope.node.tryGetContext("reviewDate") ?? DEFAULT_REVIEW_DATE;
-  tags.add("owner", OWNER);
-  tags.add("pace:review-date", reviewDate);
+  for (const [tag, key] of [
+    ["owner", "owner"],
+    ["purpose", "purpose"],
+    ["pace:review-date", "reviewDate"],
+  ]) {
+    const value = scope.node.tryGetContext(key);
+    if (value) {
+      tags.add(tag, String(value));
+    }
+  }
   if (branchPrefix === "") {
-    tags.add("purpose", "smart-product-onboarding-demo");
-    tags.add("pace:lifecycle", "long-lived");
     tags.add("spo:env", "demo");
     return;
   }
   const env = branchPrefix.slice(0, -1);
-  tags.add("purpose", "smart-product-onboarding-branch-env");
   tags.add("pace:lifecycle", "ephemeral");
   tags.add("spo:env", env);
   const pr = /^pr-(\d+)$/.exec(env);

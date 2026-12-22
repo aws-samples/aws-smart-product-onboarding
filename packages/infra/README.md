@@ -15,9 +15,10 @@ When the `BRANCH` environment variable is set to a branch other than the default
 `defaultBranchName` context value), the stack name and SSM parameter paths get a prefix based on the branch name.
 `cdk.json` sets `defaultBranchName` to `main`, so `BRANCH=main` (or unset) deploys the unprefixed demo stack. CI uses
 `BRANCH=pr-<number>` for per-PR environments. In branch mode the buckets are emptied on destroy (`autoDeleteObjects`)
-and the API access log group is deleted with the stack, so `cdk destroy` leaves nothing behind. The app is tagged
-`owner`, `purpose` and `pace:review-date` (override with the `reviewDate` context value), plus `spo:env=demo|pr-<n>`,
-`spo:pr=<n>` and `pace:lifecycle=ephemeral` for branch environments.
+and the API access log group is deleted with the stack, so `cdk destroy` leaves nothing behind. Branch environments are tagged `spo:env=pr-<n>`, `spo:pr=<n>` and `pace:lifecycle=ephemeral`, and the demo
+`spo:env=demo`; the branch environment reaper relies on these. The context values `owner`, `purpose` and `reviewDate`
+add the `owner`, `purpose` and `pace:review-date` tags when set, for example `-c owner=<alias> -c reviewDate=2027-06-30`.
+They have no defaults.
 
 Set the context value `sharedWordEmbeddingsTable` (for example `SmartProductOnboarding-english_vectors`) to grant the
 functions read access to that shared table from the stack itself. Unset, the notebook edits the policy as before.

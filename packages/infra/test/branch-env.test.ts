@@ -30,7 +30,12 @@ function synth(
     process.env.BRANCH = branch;
   }
   const app = new App({
-    context: { wordVectorsUrl: "https://testurl", ...context },
+    context: {
+      wordVectorsUrl: "https://testurl",
+      owner: "fake-owner",
+      reviewDate: "2000-01-01",
+      ...context,
+    },
   });
   Aspects.of(app).add(new AwsSolutionsChecks());
   const prefix = getBranchPrefix(app.node);
@@ -103,13 +108,13 @@ describe("branch environment pr-999999", () => {
     }[];
     const byKey = Object.fromEntries(tags.map((t) => [t.Key, t.Value]));
     expect(byKey).toMatchObject({
-      owner: "aws-latam-pace",
+      owner: "fake-owner",
+      "pace:review-date": "2000-01-01",
       "spo:env": "pr-999999",
       "spo:pr": "999999",
       "pace:lifecycle": "ephemeral",
     });
-    expect(byKey["pace:review-date"]).toBeDefined();
-    expect(byKey.purpose).toBeDefined();
+    expect(byKey.purpose).toBeUndefined();
   });
 });
 
@@ -122,7 +127,7 @@ describe("demo environment", () => {
     expect(logGroups.ApiAccessLogs02C2A02B.DeletionPolicy).toBe("Retain");
   });
 
-  test("is tagged as the long-lived demo, without a PR tag", () => {
+  test("is tagged as the demo, without a PR tag", () => {
     const bucket = Object.values(template.findResources("AWS::S3::Bucket"))[0];
     const byKey = Object.fromEntries(
       (bucket.Properties.Tags as { Key: string; Value: string }[]).map((t) => [
@@ -131,7 +136,7 @@ describe("demo environment", () => {
       ]),
     );
     expect(byKey["spo:env"]).toBe("demo");
-    expect(byKey["pace:lifecycle"]).toBe("long-lived");
+    expect(byKey["pace:lifecycle"]).toBeUndefined();
     expect(byKey["spo:pr"]).toBeUndefined();
   });
 
@@ -193,4 +198,13 @@ test("sharedWordEmbeddingsTable context grants read on that table", () => {
   expect(JSON.stringify(template.toJSON())).toContain(
     "table/SmartProductOnboarding-english_vectors",
   );
+});
+
+test("owner, purpose and review date tags are only added when set in context", () => {
+  const { template } = synth(undefined, { owner: "", reviewDate: "" });
+  const bucket = Object.values(template.findResources("AWS::S3::Bucket"))[0];
+  const keys = (bucket.Properties.Tags as { Key: string }[]).map((t) => t.Key);
+  expect(keys).toContain("spo:env"); // positive control
+  expect(keys).not.toContain("owner");
+  expect(keys).not.toContain("pace:review-date");
 });
