@@ -24,7 +24,7 @@ API = os.getenv("GITHUB_API_URL", "https://api.github.com")
 ALLOWED_PERMISSIONS = {"admin", "write"}
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-ENV_TRUSTED = "branch-env-auto"
+ENV_NO_REVIEW = "branch-env-auto"
 ENV_APPROVAL = "branch-env-approval"
 REASONS = [
     "the PR head is not in this repository (fork)",
@@ -83,7 +83,7 @@ def decide(repo: str, pr_number: str, sha: str, get=gh_get) -> dict:
     trusted = not reason
     return {
         "trusted": str(trusted).lower(),
-        "environment": ENV_TRUSTED if trusted else ENV_APPROVAL,
+        "environment": ENV_NO_REVIEW if trusted else ENV_APPROVAL,
         "head_sha": sha,  # validated 40-hex and equal to the PR head
         "pr": str(int(pr_number)),
         "reason": reason or "same-repository PR by a user with write or admin permission",
@@ -96,7 +96,7 @@ def render(out: dict) -> list[str]:
     reasons = [r for r in REASONS if r == out["reason"]]
     return [
         "trusted=" + ("true" if trusted else "false"),
-        "environment=" + (ENV_TRUSTED if trusted else ENV_APPROVAL),
+        "environment=" + (ENV_NO_REVIEW if trusted else ENV_APPROVAL),
         "head_sha=" + "".join(c for c in out["head_sha"] if c in "0123456789abcdef"),
         "pr=" + str(int(out["pr"])),
         "reason=" + (reasons[0] if reasons else "unknown"),
