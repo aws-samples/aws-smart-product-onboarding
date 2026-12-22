@@ -101,6 +101,18 @@ export class CiIdentityStack extends Stack {
       ssmPrefix: "ProductCategorization/*",
       stackNameCondition: { StringEquals: DEMO_STACK_NAME },
     });
+    // Demo parameters sit directly under /ProductCategorization/, which also
+    // holds the branch prefixes; keep the demo role out of those.
+    demoRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "NoBranchParameters",
+        effect: iam.Effect.DENY,
+        actions: ["ssm:*"],
+        resources: [
+          `arn:${this.partition}:ssm:${this.region}:${this.account}:parameter/ProductCategorization/pr-*`,
+        ],
+      }),
+    );
 
     const branchRole = this.githubRole(
       "BranchEnvDeployRole",
@@ -295,7 +307,8 @@ export class CiIdentityStack extends Stack {
     ];
     new budgets.CfnBudget(this, "MonthlyCostBudget", {
       budget: {
-        budgetName: "smart-product-onboarding-account-monthly",
+        // No fixed budgetName: changing the alerts replaces the budget, and a
+        // replacement cannot reuse the old name.
         budgetType: "COST",
         timeUnit: "MONTHLY",
         budgetLimit: { amount: MONTHLY_BUDGET_USD, unit: "USD" },

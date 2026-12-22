@@ -16,7 +16,7 @@ application synth and deploy targets never include it.
 | Demo deploy role (output `DemoDeployRoleArn`) | Trusts only `repo:aws-samples/aws-smart-product-onboarding:environment:demo` |
 | Branch-env deploy role (output `BranchEnvDeployRoleArn`) | Trusts only `...:environment:branch-env-auto` and `...:environment:branch-env-approval` |
 | Shared-data S3 bucket (output `SharedDataBucketName`, SSM `/smart-product-onboarding/shared-data/bucket-name`) | Category trees (such as the GS1 GPC JSON) used by the demo and every branch environment, under `category-trees/<tree>/`. Private, S3-encrypted, versioned, TLS only, retained when the stack is deleted. Current objects never expire; old versions expire after 90 days |
-| AWS Budgets monthly cost budget, USD 2,000 for the account | Email alerts at 80% and 100% actual and 100% forecasted spend |
+| AWS Budgets monthly cost budget, USD 2,000 for the account | Email alerts when actual spend exceeds 80% and 100%, and when forecasted spend exceeds 100% |
 
 Trust conditions on both roles:
 
@@ -111,8 +111,10 @@ pnpm exec cdk synth -a "$CI_APP" "${CTX[@]}"
 pnpm exec cdk deploy smart-product-onboarding-ci-identity -a "$CI_APP" "${CTX[@]}"
 ```
 
-Pass the same values on every deploy. A deploy without
-`budgetNotificationEmail` removes the alerts.
+Pass the same values on every deploy. Adding, changing or omitting
+`budgetNotificationEmail` replaces the budget. CloudFormation creates the new
+budget and then deletes the old one, so the alert settings follow the latest
+deploy.
 
 ## Upload a category tree
 
@@ -120,7 +122,7 @@ Do not commit category trees to the repository. GS1 GPC files are large and
 licensed by GS1.
 
 ```bash
-BUCKET=$(aws ssm get-parameter --name /smart-product-onboarding/shared-data/bucket-name \
+BUCKET=$(aws ssm get-parameter --region us-east-1 --name /smart-product-onboarding/shared-data/bucket-name \
   --query Parameter.Value --output text)
 aws s3 cp GPC_as_of_May_2026_v20260520_GB.json \
   "s3://$BUCKET/category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json"
@@ -131,7 +133,7 @@ aws s3 cp GPC_as_of_May_2026_v20260520_GB.json \
 1. Read the role ARNs from the stack outputs:
 
    ```bash
-   aws cloudformation describe-stacks --stack-name smart-product-onboarding-ci-identity \
+   aws cloudformation describe-stacks --region us-east-1 --stack-name smart-product-onboarding-ci-identity \
      --query 'Stacks[0].Outputs' --output table
    ```
 

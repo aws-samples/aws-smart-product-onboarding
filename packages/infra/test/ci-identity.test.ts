@@ -144,6 +144,24 @@ describe("CiIdentityStack", () => {
     });
   });
 
+  test("demo role is denied the branch parameters", () => {
+    const denies = Object.values(template.findResources("AWS::IAM::Policy"))
+      .flatMap(
+        (p) =>
+          p.Properties.PolicyDocument.Statement as Array<{
+            Sid: string;
+            Effect: string;
+            Resource: unknown;
+          }>,
+      )
+      .filter((s) => s.Sid === "NoBranchParameters");
+    expect(denies).toHaveLength(1);
+    expect(denies[0].Effect).toBe("Deny");
+    expect(JSON.stringify(denies[0].Resource)).toContain(
+      ":parameter/ProductCategorization/pr-*",
+    );
+  });
+
   test("both roles can read the shared-data bucket", () => {
     const policies = Object.values(
       template.findResources("AWS::IAM::Policy"),
