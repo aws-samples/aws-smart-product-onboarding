@@ -41,6 +41,7 @@ junit.xml
 /assets/
 !/cdk.json
 /cdk.out/
+/cdk.out.shared-data/
 .cdk.staging/
 .parcel-cache/
 !/project.json

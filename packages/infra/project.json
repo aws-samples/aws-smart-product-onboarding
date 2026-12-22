@@ -165,6 +165,20 @@
         "command": "eslint --fix --no-error-on-unmatched-pattern src test",
         "cwd": "packages/infra"
       }
+    },
+    "synth:shared-data": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cdk synth --app \"npx ts-node -P tsconfig.json --prefer-ts-exts src/shared-data-main.ts\" --output cdk.out.shared-data",
+        "cwd": "packages/infra"
+      }
+    },
+    "deploy:shared-data": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cdk deploy --require-approval never --app \"npx ts-node -P tsconfig.json --prefer-ts-exts src/shared-data-main.ts\" --output cdk.out.shared-data",
+        "cwd": "packages/infra"
+      }
     }
   },
   "implicitDependencies": [

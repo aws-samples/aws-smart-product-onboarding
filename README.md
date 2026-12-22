@@ -133,6 +133,23 @@ Prior to deploying the accelerator, you must subscribe to the models listed abov
 
 The deploy command will automatically build all necessary packages and then deploy the infrastructure.
 
+#### Shared data bucket (optional, once per account)
+
+The `smart-product-onboarding-shared-data` stack creates one private, encrypted, versioned S3 bucket per account that outlives every application deployment (main and branch environments never create or delete it). Use it to keep category trees, such as the GS1 GPC JSON, so deployments can find them. The stack is not part of `deploy`; deploy it on its own:
+
+```shell
+pnpm exec nx run @aws-samples/smart-product-onboarding-infra:deploy:shared-data
+```
+
+The bucket name is published in the SSM parameter `/smart-product-onboarding/shared-data/bucket-name` (and as the stack output `SharedDataBucketName`). Upload a tree under `category-trees/<tree>/`:
+
+```shell
+BUCKET=$(aws ssm get-parameter --name /smart-product-onboarding/shared-data/bucket-name --query Parameter.Value --output text)
+aws s3 cp GPC_as_of_May_2026_v20260520_GB.json s3://$BUCKET/category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json
+```
+
+Do not commit category trees to the repository; GS1 GPC files are large and licensed by GS1. The bucket has a retain deletion policy, so `cdk destroy` leaves it and its data in place.
+
 #### Subsequent Deployments
 
 After the first deployment, you only need:
