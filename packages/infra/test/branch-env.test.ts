@@ -187,7 +187,10 @@ test("sharedWordEmbeddingsTable context grants read on that table", () => {
       Statement: Match.arrayWith([
         Match.objectLike({
           Sid: "SharedWordEmbeddingsTable",
-          Action: Match.arrayWith(["dynamodb:GetItem", "dynamodb:BatchGetItem"]),
+          Action: Match.arrayWith([
+            "dynamodb:GetItem",
+            "dynamodb:BatchGetItem",
+          ]),
           Resource: Match.objectLike({
             "Fn::Join": Match.anyValue(),
           }),
