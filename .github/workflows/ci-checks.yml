@@ -1,0 +1,40 @@
+# Checks for the CI itself: actionlint on the workflows, the CI helper script tests, and the e2e suite's
+# lint and offline test. No AWS credentials, no secrets.
+name: CI checks
+
+on:
+  pull_request:
+    paths:
+      - ".github/**"
+      - "e2e/**"
+
+permissions: {}
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          curl -fsSL -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint -color
+      - name: CI helper script tests
+        run: python3 -m unittest discover -s .github/scripts/tests -v
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - name: e2e lint and offline test
+        run: |
+          uv run --project e2e --frozen ruff check e2e
+          uv run --project e2e --frozen ruff format --check e2e
+          uv run --project e2e --frozen pytest e2e -k openapi_definition

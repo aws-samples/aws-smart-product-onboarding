@@ -1,0 +1,139 @@
+# Deploys a pre-synthesized cloud assembly, configures the environment and runs the e2e tests.
+#
+# Runs in a job that holds AWS credentials, so the job must check out only the default branch at the
+# workspace root: the CDK CLI, the configure script and the tests all come from there. The pull request
+# reaches this action only as the cdk.out artifact, which check-assembly.py inspects before any
+# credential exists in the job.
+name: Deploy an environment
+description: cdk deploy --app <assembly>, configure categorization, run the e2e tests.
+
+inputs:
+  assembly:
+    description: Directory holding the downloaded cdk.out.
+    required: true
+  stack:
+    description: Stack to deploy (smart-product-onboarding or pr-<n>-smart-product-onboarding).
+    required: true
+  env-name:
+    description: Value of the spo:env tag (demo or pr-<n>).
+    required: true
+  pr:
+    description: PR number for a branch environment; empty for the demo.
+    default: ""
+  role-arn:
+    description: Deploy role to assume (pass it from an environment secret).
+    required: true
+  region:
+    default: us-east-1
+  gpc-key:
+    description: Key of the GPC category tree in the shared-data bucket.
+    required: true
+  model-tests:
+    description: "true runs the e2e tests that call Amazon Bedrock."
+    default: "true"
+
+outputs:
+  api-url:
+    description: The deployed API URL.
+    value: ${{ steps.deploy.outputs.api-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the role and the assembly before any credential exists
+      shell: bash
+      env:
+        ROLE: ${{ inputs.role-arn }}
+        ASSEMBLY: ${{ inputs.assembly }}
+        STACK: ${{ inputs.stack }}
+      run: |
+        [ -n "$ROLE" ] || { echo "::error::The deploy role secret is not set on this job's environment."; exit 1; }
+        python3 .github/scripts/check-assembly.py --assembly "$ASSEMBLY" --stack "$STACK"
+
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "24"
+        package-manager-cache: false
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        python-version: "3.13"
+        enable-cache: false
+
+    # Only the infra package's dependencies (the CDK CLI), from the default branch's lockfile, without
+    # lifecycle scripts. All installs finish before credentials are assumed.
+    - name: Install the CDK CLI and the configure and test dependencies
+      shell: bash
+      run: |
+        pnpm --filter @aws-samples/smart-product-onboarding-infra install --frozen-lockfile --ignore-scripts
+        pnpm --dir packages/infra exec cdk --version
+        uv sync --project notebooks --frozen --no-dev
+        uv sync --project e2e --frozen --no-dev
+
+    - name: Assume the deploy role
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        role-session-name: deploy-${{ inputs.env-name }}-${{ github.run_id }}
+        aws-region: ${{ inputs.region }}
+        mask-aws-account-id: true
+
+    - name: Refuse a new branch environment at capacity
+      if: inputs.pr != ''
+      shell: bash
+      env:
+        PR: ${{ inputs.pr }}
+      run: python3 .github/scripts/capacity.py --pr "$PR"
+
+    # The tags are set here, from the default branch, as well as by the app, so the reaper and the
+    # account cleanup can find the environment even if a pull request removed the app's own tags.
+    - name: Deploy
+      id: deploy
+      shell: bash
+      working-directory: packages/infra
+      env:
+        ASSEMBLY: ${{ inputs.assembly }}
+        STACK: ${{ inputs.stack }}
+        ENV_NAME: ${{ inputs.env-name }}
+        PR: ${{ inputs.pr }}
+      run: |
+        tags=(--tags "spo:env=$ENV_NAME")
+        if [ -n "$PR" ]; then tags+=(--tags "spo:pr=$PR" --tags "pace:lifecycle=ephemeral"); fi
+        pnpm exec cdk deploy --app "$ASSEMBLY" "$STACK" "${tags[@]}" \
+          --require-approval never --progress events --outputs-file "$RUNNER_TEMP/outputs.json"
+        echo "api-url=$(jq -r --arg s "$STACK" '.[$s].ApiUrl' "$RUNNER_TEMP/outputs.json")" >> "$GITHUB_OUTPUT"
+
+    # The deploy can take most of the role's one-hour session; start the rest with fresh credentials.
+    - name: Refresh the credentials
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        role-session-name: configure-${{ inputs.env-name }}-${{ github.run_id }}
+        aws-region: ${{ inputs.region }}
+        mask-aws-account-id: true
+
+    # No --strict: the stack grants the functions read on the shared table (context
+    # sharedWordEmbeddingsTable), so the script's own IAM policy edit is not needed, and the deploy role
+    # has no IAM permissions. The e2e metaclass test fails if the functions cannot read the table.
+    - name: Configure categorization (reuses the shared word vectors table)
+      shell: bash
+      env:
+        STACK: ${{ inputs.stack }}
+        GPC_KEY: ${{ inputs.gpc-key }}
+      run: |
+        bucket=$(aws ssm get-parameter --name /smart-product-onboarding/shared-data/bucket-name \
+          --query Parameter.Value --output text)
+        uv run --project notebooks --frozen --no-dev python notebooks/configure_categorization.py \
+          --stack-name "$STACK" --gpc-s3-uri "s3://$bucket/$GPC_KEY" \
+          --require-existing-table --data-dir "$RUNNER_TEMP/configure-data"
+
+    - name: End-to-end tests
+      shell: bash
+      env:
+        SPO_OUTPUTS_FILE: ${{ runner.temp }}/outputs.json
+        SPO_STACK_NAME: ${{ inputs.stack }}
+        MODEL_TESTS: ${{ inputs.model-tests }}
+      run: |
+        marker=()
+        [ "$MODEL_TESTS" = true ] || marker=(-m "not model")
+        uv run --project e2e --frozen --no-dev pytest e2e "${marker[@]}"

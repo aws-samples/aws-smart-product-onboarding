@@ -1,0 +1,222 @@
+# Deploys a per-PR branch environment (stack pr-<n>-smart-product-onboarding), configures it against the
+# shared word vectors table and runs the e2e tests.
+#
+# Triggers, both of which run this file from main, so a pull request cannot edit it:
+#   - workflow_run after "PR Build" succeeds on a same-repository PR. It deploys only when gate.py finds
+#     the PR author has write or admin permission (environment branch-env-auto, no reviewer).
+#   - workflow_dispatch with a PR number and the full head SHA, by a maintainer or by
+#     branch-env-command.yml (`/deploy-env <sha>`). An author without write permission, or a fork, gets
+#     environment branch-env-approval, which waits for a required reviewer.
+#
+# Pull request code runs only in the `build` job, which holds no AWS credentials and restores no cache.
+# The `deploy` job checks out main only and receives the PR as a cloud assembly artifact.
+name: Branch environment
+
+on:
+  workflow_run:
+    workflows: ["PR Build"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: Pull request number
+        type: string
+        required: true
+      head-sha:
+        description: The full 40-character head SHA to deploy
+        type: string
+        required: true
+
+permissions: {}
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('Branch environment for PR {0} at {1}', inputs.pr-number, inputs.head-sha)
+      || format('Branch environment for {0}', github.event.workflow_run.head_branch) }}
+
+jobs:
+  authorize:
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+      pr: ${{ steps.gate.outputs.pr }}
+      head-sha: ${{ steps.gate.outputs.head_sha }}
+      environment: ${{ steps.gate.outputs.environment }}
+      env-name: ${{ steps.decide.outputs.env-name }}
+      stack: ${{ steps.decide.outputs.stack }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Find the pull request and head SHA
+        id: input
+        env:
+          IN_PR: ${{ inputs.pr-number }}
+          IN_SHA: ${{ inputs.head-sha }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            pr=$IN_PR sha=$IN_SHA
+          else
+            sha=$RUN_SHA
+            pr=$(jq -r --arg sha "$sha" '[.[] | select(.head.sha == $sha)][0].number // empty' <<<"$RUN_PRS")
+          fi
+          # gate.py validates both values again; these checks only keep odd input out of the outputs.
+          [[ "$pr" =~ ^[1-9][0-9]{0,6}$ ]] || pr=""
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=""
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check the author and pin the head
+        id: gate
+        env:
+          PR: ${{ steps.input.outputs.pr }}
+          SHA: ${{ steps.input.outputs.sha }}
+        run: |
+          if python3 .github/scripts/gate.py --repo "$GITHUB_REPOSITORY" --pr "$PR" --sha "$SHA"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            exit 1 # a maintainer asked for this deploy: show the refusal as a failure
+          else
+            echo "::notice::No branch environment: the PR is not open or its head moved on."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decide
+        id: decide
+        env:
+          OK: ${{ steps.gate.outputs.ok }}
+          TRUSTED: ${{ steps.gate.outputs.trusted }}
+          REASON: ${{ steps.gate.outputs.reason }}
+          PR: ${{ steps.gate.outputs.pr }}
+        run: |
+          deploy=false
+          if [ "$OK" = true ] && { [ "$TRUSTED" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; }; then
+            deploy=true
+            echo "env-name=$(.github/scripts/env-name.sh pr "$PR")" >> "$GITHUB_OUTPUT"
+            echo "stack=$(.github/scripts/env-name.sh stack pr "$PR")" >> "$GITHUB_OUTPUT"
+          elif [ "$OK" = true ]; then
+            echo "::notice::No automatic branch environment: $REASON. A maintainer can comment /deploy-env <full head sha>."
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: authorize
+    if: needs.authorize.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04-arm # the Lambda images are arm64
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the build steps from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - name: Check out the pull request head (no credentials in this job)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.authorize.outputs.head-sha }}
+          path: src
+          persist-credentials: false
+      - name: Synthesize
+        id: synth
+        uses: ./trusted/.github/actions/synth
+        with:
+          source: src
+          branch: ${{ needs.authorize.outputs.env-name }}
+          owner: ${{ vars.OWNER_TAG }}
+          purpose: ${{ vars.PURPOSE_TAG }}
+          review-date: ${{ vars.REVIEW_DATE_TAG }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cdk-out
+          # The staged Docker contexts carry the uv workspace's .venv (about 450 MB each); no Dockerfile copies it.
+          path: |
+            ${{ steps.synth.outputs.assembly }}
+            !${{ steps.synth.outputs.assembly }}/**/.venv/**
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    needs: [authorize, build]
+    runs-on: ubuntu-24.04-arm # cdk-assets builds the arm64 Lambda images here
+    timeout-minutes: 90
+    environment: ${{ needs.authorize.outputs.environment }}
+    concurrency:
+      group: branch-env-pr-${{ needs.authorize.outputs.pr }}
+      cancel-in-progress: false # an interrupted cdk deploy leaves the stack in UPDATE_ROLLBACK
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A newer push may have arrived while this run waited for the concurrency group or a reviewer.
+      - name: Skip when the head moved on or the PR closed
+        id: fresh
+        env:
+          PR: ${{ needs.authorize.outputs.pr }}
+          SHA: ${{ needs.authorize.outputs.head-sha }}
+        run: |
+          if python3 .github/scripts/gate.py --repo "$GITHUB_REPOSITORY" --pr "$PR" --sha "$SHA" > /dev/null; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deploying $SHA: the PR is no longer open at that head."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.fresh.outputs.ok == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cdk-out
+          path: ${{ runner.temp }}/cdk.out
+
+      - name: Deploy, configure and test
+        id: env
+        if: steps.fresh.outputs.ok == 'true'
+        uses: ./.github/actions/deploy-env
+        with:
+          assembly: ${{ runner.temp }}/cdk.out
+          stack: ${{ needs.authorize.outputs.stack }}
+          env-name: ${{ needs.authorize.outputs.env-name }}
+          pr: ${{ needs.authorize.outputs.pr }}
+          role-arn: ${{ secrets.BRANCH_ENV_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          gpc-key: ${{ vars.GPC_S3_KEY || 'category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json' }}
+
+      - name: Summary
+        if: steps.fresh.outputs.ok == 'true'
+        env:
+          PR: ${{ needs.authorize.outputs.pr }}
+          SHA: ${{ needs.authorize.outputs.head-sha }}
+          STACK: ${{ needs.authorize.outputs.stack }}
+          API_URL: ${{ steps.env.outputs.api-url }}
+        run: |
+          {
+            echo "### Branch environment for PR #$PR"
+            echo "Stack \`$STACK\` at \`$SHA\`. API: $API_URL"
+            echo "It is destroyed when the PR closes, or by the reaper after 14 days."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,33 @@
+[project]
+name = "smart-product-onboarding-e2e"
+version = "1.0.0"
+description = "End-to-end tests against a deployed Smart Product Onboarding API"
+requires-python = ">=3.12,<4"
+readme = "README.md"
+dependencies = [
+    "boto3>=1.42.0",
+    "pytest>=9.0.3",
+    "requests>=2.33.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+indent-width = 4
+
+[tool.ruff.lint]
+select = ["E", "F", "UP", "B", "SIM", "I"]
+
+[tool.pytest.ini_options]
+markers = [
+    "model: calls Amazon Bedrock through the API (costs money)",
+]
+testpaths = ["."]
+addopts = "-ra"

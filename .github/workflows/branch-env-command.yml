@@ -1,0 +1,63 @@
+# A maintainer comments `/deploy-env <full 40-character head SHA>` on a pull request to deploy its branch
+# environment, for example for a fork PR after reviewing its code.
+#
+# issue_comment workflows run from the default branch, so the PR cannot change this file. The commenter
+# must have write or admin permission. This job never checks out or runs PR code: it starts
+# branch-env.yml on main, which pins the SHA again and, for a fork or an author without write
+# permission, waits for a reviewer in the branch-env-approval environment.
+name: Branch environment (on request)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  request:
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/deploy-env')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.issue.number }}
+      BODY: ${{ github.event.comment.body }}
+      COMMENTER: ${{ github.event.comment.user.login }}
+      COMMENTER_TYPE: ${{ github.event.comment.user.type }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Check the commenter and the command
+        id: check
+        run: |
+          refuse() { echo "allowed=false" >> "$GITHUB_OUTPUT"; echo "reason=$1" >> "$GITHUB_OUTPUT"; echo "::notice::$1"; exit 0; }
+          [ "$COMMENTER_TYPE" != Bot ] || refuse "commands from bots are ignored"
+          perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$COMMENTER/permission" --jq .permission) \
+            || refuse "the permission lookup failed"
+          case "$perm" in admin|write) ;; *) refuse "the commenter needs write or admin permission" ;; esac
+          line=$(printf '%s' "$BODY" | head -n 1 | tr -d '\r')
+          if ! [[ "$line" =~ ^/deploy-env\ +([0-9a-f]{40})\ *$ ]]; then
+            echo "reply=true" >> "$GITHUB_OUTPUT" # only a maintainer gets an answer
+            refuse "use /deploy-env followed by the full 40-character head SHA you reviewed"
+          fi
+          echo "allowed=true" >> "$GITHUB_OUTPUT"
+          echo "sha=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Start the branch environment deploy on main
+        if: steps.check.outputs.allowed == 'true'
+        env:
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          gh workflow run branch-env.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" \
+            -f pr-number="$PR" -f head-sha="$SHA"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" \
+            --body "Branch environment deploy of \`$SHA\` started. See the Branch environment workflow runs."
+
+      - name: Tell a maintainer why the command was refused
+        if: steps.check.outputs.reply == 'true'
+        env:
+          REASON: ${{ steps.check.outputs.reason }}
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "Branch environment not started: $REASON."
