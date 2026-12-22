@@ -13,11 +13,24 @@ import { CiIdentityStack } from "./ci-identity-stack";
 const app = new App();
 Aspects.of(app).add(new AwsSolutionsChecks());
 
+// Deploy-time values that do not belong in a public repository.
+function requiredContext(key: string): string {
+  const value = app.node.tryGetContext(key);
+  if (!value) {
+    throw new Error(
+      `Pass -c ${key}=<value>; see documentation/cicd-bootstrap.md`,
+    );
+  }
+  return value;
+}
+
 new CiIdentityStack(app, "smart-product-onboarding-ci-identity", {
   env: {
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: "us-east-1",
   },
+  owner: requiredContext("owner"),
+  reviewDate: requiredContext("reviewDate"),
   budgetNotificationEmail: app.node.tryGetContext("budgetNotificationEmail"),
   description:
     "GitHub Actions OIDC provider, deploy roles and cost budget for smart-product-onboarding CI/CD",

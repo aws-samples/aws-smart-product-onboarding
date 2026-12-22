@@ -15,6 +15,8 @@ function synth(email?: string) {
   Aspects.of(app).add(new AwsSolutionsChecks());
   const stack = new CiIdentityStack(app, "ci", {
     env: { region: "us-east-1" },
+    owner: "test-owner",
+    reviewDate: "2000-01-01",
     budgetNotificationEmail: email,
   });
   app.synth();
@@ -95,15 +97,56 @@ describe("CiIdentityStack", () => {
     }
   });
 
-  test("tags roles with owner, purpose, lifecycle and review date", () => {
-    template.hasResourceProperties("AWS::IAM::Role", {
-      Tags: Match.arrayWith([
-        { Key: "owner", Value: "aws-latam-pace" },
-        { Key: "pace:lifecycle", Value: "long-lived" },
-        { Key: "pace:review-date", Value: Match.anyValue() },
-        { Key: "purpose", Value: Match.anyValue() },
-      ]),
+  test.each(["AWS::IAM::Role", "AWS::S3::Bucket"])(
+    "tags %s with the owner, lifecycle and review date passed in",
+    (type) => {
+      template.hasResourceProperties(type, {
+        Tags: Match.arrayWith([
+          { Key: "owner", Value: "test-owner" },
+          { Key: "pace:lifecycle", Value: "long-lived" },
+          { Key: "pace:review-date", Value: "2000-01-01" },
+          { Key: "purpose", Value: Match.anyValue() },
+        ]),
+      });
+    },
+  );
+
+  test("shared-data bucket is private, encrypted, versioned and retained", () => {
+    template.resourceCountIs("AWS::S3::Bucket", 1);
+    template.hasResource("AWS::S3::Bucket", {
+      DeletionPolicy: "Retain",
+      UpdateReplacePolicy: "Retain",
+      Properties: {
+        VersioningConfiguration: { Status: "Enabled" },
+        PublicAccessBlockConfiguration: {
+          BlockPublicAcls: true,
+          BlockPublicPolicy: true,
+          IgnorePublicAcls: true,
+          RestrictPublicBuckets: true,
+        },
+        BucketEncryption: Match.objectLike({}),
+        // Current objects never expire; only old versions do.
+        LifecycleConfiguration: {
+          Rules: [
+            Match.not(Match.objectLike({ ExpirationInDays: Match.anyValue() })),
+          ],
+        },
+      },
     });
+    template.hasResourceProperties("AWS::SSM::Parameter", {
+      Name: "/smart-product-onboarding/shared-data/bucket-name",
+    });
+  });
+
+  test("both roles can read the shared-data bucket", () => {
+    const policies = Object.values(
+      template.findResources("AWS::IAM::Policy"),
+    ).filter((p) =>
+      (p.Properties.PolicyDocument.Statement as Array<{ Sid: string }>).some(
+        (s) => s.Sid === "SharedDataBucketRead",
+      ),
+    );
+    expect(policies).toHaveLength(2);
   });
 
   test("outputs both role ARNs", () => {

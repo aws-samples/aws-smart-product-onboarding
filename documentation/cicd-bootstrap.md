@@ -15,6 +15,7 @@ application synth and deploy targets never include it.
 | IAM OIDC provider `token.actions.githubusercontent.com` | Audience `sts.amazonaws.com` |
 | Demo deploy role (output `DemoDeployRoleArn`) | Trusts only `repo:aws-samples/aws-smart-product-onboarding:environment:demo` |
 | Branch-env deploy role (output `BranchEnvDeployRoleArn`) | Trusts only `...:environment:branch-env-auto` and `...:environment:branch-env-approval` |
+| Shared-data S3 bucket (output `SharedDataBucketName`, SSM `/smart-product-onboarding/shared-data/bucket-name`) | Category trees (such as the GS1 GPC JSON) used by the demo and every branch environment, under `category-trees/<tree>/`. Private, S3-encrypted, versioned, TLS only, retained when the stack is deleted. Current objects never expire; old versions expire after 90 days |
 | AWS Budgets monthly cost budget, USD 2,000 for the account | Email alerts at 80% and 100% actual and 100% forecasted spend |
 
 Trust conditions on both roles:
@@ -36,16 +37,30 @@ Permissions, the same for both roles but scoped to their own environment:
   (`cdk-hnb659fds-{deploy,file-publishing,image-publishing,lookup}-role-<account>-<region>`).
 - SSM read and `PutParameter` on the environment's own parameters: demo
   `/ProductCategorization/*`, branch `/ProductCategorization/pr-*`.
-- Read on `/smart-product-onboarding/shared-data/*` and on the shared-data
-  bucket. The stack reads the bucket name from that SSM parameter at deploy
-  time, so deploy the shared-data stack first.
+- Read on `/smart-product-onboarding/shared-data/*`, and `s3:GetObject` and
+  `s3:ListBucket` on the shared-data bucket.
 - Cognito `AdminCreateUser`, `AdminDeleteUser`, `AdminGetUser` and
   `AdminSetUserPassword`, for e2e test users, only on user pools whose
   `aws:cloudformation:stack-name` tag is `smart-product-onboarding` (demo) or
   matches `pr-*-smart-product-onboarding` (branch).
 
-Tags: `owner=aws-latam-pace`, `purpose=smart-product-onboarding-ci-identity`,
-`pace:lifecycle=long-lived`, `pace:review-date=2027-06-30`.
+Tags: `owner=<owner>`, `purpose=smart-product-onboarding-ci-identity`,
+`pace:lifecycle=long-lived`, `pace:review-date=<reviewDate>`.
+
+## Deploy-time values (CDK context)
+
+Values that matter only to the account owners are not in the code. Pass them on
+every synth and deploy. The CI workflows will read them from repository
+variables.
+
+| Context key | Required | Used for |
+|---|---|---|
+| `owner` | yes | `owner` tag: the people who own the account (aliases) |
+| `reviewDate` | yes | `pace:review-date` tag, `YYYY-MM-DD` |
+| `budgetNotificationEmail` | no | Budget alert recipient. Without it the budget has no alerts |
+
+The account comes from your credentials (`CDK_DEFAULT_ACCOUNT`). The region is
+always `us-east-1`.
 
 ## Accepted risk: default bootstrap, admin execution role
 
@@ -70,25 +85,36 @@ Revisit this before the account holds anything else.
 
 ## Deploy (once per account, by a person)
 
-Prerequisites: account admin credentials for the target account in `us-east-1`,
-the default CDK bootstrap (`CDKToolkit`), and the shared-data stack deployed.
+Prerequisites: account admin credentials for the target account and the
+default CDK bootstrap (`CDKToolkit`) in `us-east-1`. The account must have no
+other IAM OIDC provider for `token.actions.githubusercontent.com` (IAM allows
+one per URL), and no other stack may own the SSM parameter
+`/smart-product-onboarding/shared-data/bucket-name`.
 
 ```bash
 cd packages/infra
 export AWS_PROFILE=<admin-profile>
+CI_APP='npx ts-node -P tsconfig.json --prefer-ts-exts src/ci/main.ts'
+CTX=(-c owner=<aliases> -c reviewDate=<YYYY-MM-DD> -c budgetNotificationEmail=<email>)
 
-pnpm exec cdk synth -a "npx ts-node -P tsconfig.json --prefer-ts-exts src/ci/main.ts" \
-  -c budgetNotificationEmail=<team-email>
-
-pnpm exec cdk deploy smart-product-onboarding-ci-identity \
-  -a "npx ts-node -P tsconfig.json --prefer-ts-exts src/ci/main.ts" \
-  -c budgetNotificationEmail=<team-email>
+pnpm exec cdk synth -a "$CI_APP" "${CTX[@]}"
+pnpm exec cdk deploy smart-product-onboarding-ci-identity -a "$CI_APP" "${CTX[@]}"
 ```
 
-`budgetNotificationEmail` is optional. Without it, the budget has no alerts.
-Pass the same value on every deploy, or the alerts are removed.
+Pass the same values on every deploy. A deploy without
+`budgetNotificationEmail` removes the alerts.
 
-The stack always deploys to `us-east-1`.
+## Upload a category tree
+
+Do not commit category trees to the repository. GS1 GPC files are large and
+licensed by GS1.
+
+```bash
+BUCKET=$(aws ssm get-parameter --name /smart-product-onboarding/shared-data/bucket-name \
+  --query Parameter.Value --output text)
+aws s3 cp GPC_as_of_May_2026_v20260520_GB.json \
+  "s3://$BUCKET/category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json"
+```
 
 ## After deploying (repo admin)
 

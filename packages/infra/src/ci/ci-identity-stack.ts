@@ -6,15 +6,18 @@
 import {
   aws_budgets as budgets,
   aws_iam as iam,
+  aws_s3 as s3,
   aws_ssm as ssm,
   CfnOutput,
   Duration,
+  RemovalPolicy,
   Stack,
   StackProps,
   Tags,
 } from "aws-cdk-lib";
 import { NagSuppressions } from "cdk-nag";
 import { Construct } from "constructs";
+import { SecureBucket } from "../constructs/secure-bucket";
 
 /** GitHub repository whose workflows may assume the CI roles. */
 export const GITHUB_REPOSITORY = "aws-samples/aws-smart-product-onboarding";
@@ -42,7 +45,14 @@ export const SHARED_DATA_BUCKET_PARAMETER =
 
 export const MONTHLY_BUDGET_USD = 2000;
 
+/** Key prefix under which category trees are stored: category-trees/<tree>/<file>. */
+export const CATEGORY_TREES_PREFIX = "category-trees/";
+
 export interface CiIdentityStackProps extends StackProps {
+  /** Value of the `owner` tag (the people who own the account). */
+  readonly owner: string;
+  /** Value of the `pace:review-date` tag, YYYY-MM-DD. */
+  readonly reviewDate: string;
   /** Email that receives budget alerts. No subscriber is created when unset. */
   readonly budgetNotificationEmail?: string;
 }
@@ -52,12 +62,15 @@ export function environmentSubject(environment: string): string {
 }
 
 /**
- * Account-level CI identity: the GitHub OIDC provider, one deploy role for
- * the demo environment and one for per-PR branch environments, and the
- * account cost budget. A person deploys this stack; no CI role may change it.
+ * Account-level CI resources: the GitHub OIDC provider, one deploy role for
+ * the demo environment and one for per-PR branch environments, the shared
+ * category-tree bucket, and the account cost budget. A person deploys this
+ * stack; no CI role may change it.
  */
 export class CiIdentityStack extends Stack {
-  constructor(scope: Construct, id: string, props: CiIdentityStackProps = {}) {
+  public readonly sharedDataBucket: s3.Bucket;
+
+  constructor(scope: Construct, id: string, props: CiIdentityStackProps) {
     super(scope, id, props);
 
     const provider = new iam.OidcProviderNative(this, "GitHubOidcProvider", {
@@ -65,10 +78,8 @@ export class CiIdentityStack extends Stack {
       clientIds: ["sts.amazonaws.com"],
     });
 
-    const sharedDataBucket = ssm.StringParameter.valueForStringParameter(
-      this,
-      SHARED_DATA_BUCKET_PARAMETER,
-    );
+    this.sharedDataBucket = this.addSharedDataBucket();
+    const sharedDataBucket = this.sharedDataBucket.bucketName;
 
     const demoRole = this.githubRole(
       "DemoDeployRole",
@@ -106,10 +117,42 @@ export class CiIdentityStack extends Stack {
       description: "Set as the BRANCH_ENV_ROLE_ARN GitHub variable",
     });
 
-    Tags.of(this).add("owner", "aws-latam-pace");
+    new CfnOutput(this, "SharedDataBucketName", {
+      value: this.sharedDataBucket.bucketName,
+    });
+
+    Tags.of(this).add("owner", props.owner);
     Tags.of(this).add("purpose", "smart-product-onboarding-ci-identity");
     Tags.of(this).add("pace:lifecycle", "long-lived");
-    Tags.of(this).add("pace:review-date", "2027-06-30");
+    Tags.of(this).add("pace:review-date", props.reviewDate);
+  }
+
+  /**
+   * Category trees (for example the GS1 GPC JSON) shared by the demo and
+   * every branch environment. It outlives every application deployment.
+   */
+  private addSharedDataBucket(): s3.Bucket {
+    const bucket = new SecureBucket(this, "SharedDataBucket", {
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      removalPolicy: RemovalPolicy.RETAIN,
+      // Keep current objects forever; only trim old versions.
+      lifecycleRules: [
+        { enabled: true, noncurrentVersionExpiration: Duration.days(90) },
+      ],
+    });
+    NagSuppressions.addResourceSuppressions(bucket, [
+      {
+        id: "AwsSolutions-S1",
+        reason:
+          "The bucket holds category trees that can be re-downloaded from GS1; no customer data. Server access logs add a second bucket for no benefit.",
+      },
+    ]);
+    new ssm.StringParameter(this, "SharedDataBucketParameter", {
+      parameterName: SHARED_DATA_BUCKET_PARAMETER,
+      stringValue: bucket.bucketName,
+      description: `Name of the shared-data S3 bucket (category trees under ${CATEGORY_TREES_PREFIX})`,
+    });
+    return bucket;
   }
 
   private githubRole(
@@ -201,7 +244,9 @@ export class CiIdentityStack extends Stack {
           "cognito-idp:AdminGetUser",
           "cognito-idp:AdminSetUserPassword",
         ],
-        resources: [`arn:${partition}:cognito-idp:${region}:${account}:userpool/*`],
+        resources: [
+          `arn:${partition}:cognito-idp:${region}:${account}:userpool/*`,
+        ],
         conditions: Object.fromEntries(
           Object.entries(scope.stackNameCondition).map(([op, value]) => [
             op,
