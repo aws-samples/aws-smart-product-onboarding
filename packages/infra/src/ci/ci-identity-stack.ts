@@ -24,12 +24,23 @@ export const GITHUB_REPOSITORY = "aws-samples/aws-smart-product-onboarding";
 
 export const GITHUB_OIDC_HOST = "token.actions.githubusercontent.com";
 
-/**
- * Workflows on main may assume the roles (the `job_workflow_ref` claim).
- * shortcut: any workflow file on main; pin the exact deploy workflow files
- * once they exist.
- */
-export const MAIN_WORKFLOW_REF = `${GITHUB_REPOSITORY}/.github/workflows/*@refs/heads/main`;
+/** The `job_workflow_ref` claim of a workflow file on main. */
+export function mainWorkflowRef(file: string): string {
+  return `${GITHUB_REPOSITORY}/.github/workflows/${file}@refs/heads/main`;
+}
+
+/** The only workflow file whose jobs may assume the demo role. */
+export const DEMO_WORKFLOWS = ["demo-deploy.yml"];
+
+/** The only workflow files whose jobs may assume the branch-env role. */
+export const BRANCH_WORKFLOWS = [
+  "branch-env.yml",
+  "branch-env-destroy.yml",
+  "branch-env-reaper.yml",
+];
+
+/** Shared word vectors table the configure script reads (created once, outside CDK). */
+export const WORD_VECTORS_TABLE = "SmartProductOnboarding-english_vectors";
 
 /** GitHub environment the demo deploy runs in. */
 export const DEMO_ENVIRONMENT = "demo";
@@ -94,12 +105,14 @@ export class CiIdentityStack extends Stack {
       "DemoDeployRole",
       provider,
       [environmentSubject(DEMO_ENVIRONMENT)],
+      DEMO_WORKFLOWS,
       props.githubRepositoryId,
       "Assumed by GitHub Actions jobs in the demo environment (main only).",
     );
     this.grantCommon(demoRole, sharedDataBucket, {
       ssmPrefix: "ProductCategorization/*",
       stackNameCondition: { StringEquals: DEMO_STACK_NAME },
+      configBucketPattern: `${DEMO_STACK_NAME}-configurationbucket*`,
     });
     // Demo parameters sit directly under /ProductCategorization/, which also
     // holds the branch prefixes; keep the demo role out of those.
@@ -118,13 +131,16 @@ export class CiIdentityStack extends Stack {
       "BranchEnvDeployRole",
       provider,
       BRANCH_ENVIRONMENTS.map(environmentSubject),
+      BRANCH_WORKFLOWS,
       props.githubRepositoryId,
       "Assumed by GitHub Actions jobs in the branch-env-auto and branch-env-approval environments.",
     );
     this.grantCommon(branchRole, sharedDataBucket, {
       ssmPrefix: "ProductCategorization/pr-*",
       stackNameCondition: { StringLike: BRANCH_STACK_PATTERN },
+      configBucketPattern: `${BRANCH_STACK_PATTERN}-configurationbucket*`,
     });
+    this.grantBranchTeardown(branchRole);
 
     this.addBudget(props.budgetNotificationEmail);
 
@@ -183,6 +199,7 @@ export class CiIdentityStack extends Stack {
     id: string,
     provider: iam.IOidcProvider,
     subjects: string[],
+    workflows: string[],
     repositoryId: string,
     description: string,
   ): iam.Role {
@@ -195,9 +212,10 @@ export class CiIdentityStack extends Stack {
           [`${GITHUB_OIDC_HOST}:sub`]: subjects,
           // Guards against a deleted repository's name being reused.
           [`${GITHUB_OIDC_HOST}:repository_id`]: repositoryId,
-        },
-        StringLike: {
-          [`${GITHUB_OIDC_HOST}:job_workflow_ref`]: MAIN_WORKFLOW_REF,
+          // Only these workflow files on main. No credentialed job calls a
+          // reusable workflow, so the claim names the file itself.
+          [`${GITHUB_OIDC_HOST}:job_workflow_ref`]:
+            workflows.map(mainWorkflowRef),
         },
       }),
     });
@@ -209,9 +227,47 @@ export class CiIdentityStack extends Stack {
     scope: {
       ssmPrefix: string;
       stackNameCondition: Record<string, string>;
+      /** Configuration bucket names (CDK names them after the stack). */
+      configBucketPattern: string;
     },
   ): void {
     const { account, region, partition } = this;
+
+    // The reaper and the capacity check list stacks, and configure reads the
+    // SSMParameterPrefix output. A listing has no narrower resource.
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "DescribeStacks",
+        actions: ["cloudformation:DescribeStacks"],
+        resources: ["*"],
+      }),
+    );
+    // Configure checks the shared word vectors table and reads from it.
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "WordVectorsTableRead",
+        actions: ["dynamodb:DescribeTable", "dynamodb:BatchGetItem"],
+        resources: [
+          `arn:${partition}:dynamodb:${region}:${account}:table/${WORD_VECTORS_TABLE}`,
+        ],
+      }),
+    );
+    // Configure uploads its files to the environment's own bucket.
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "ConfigurationBucketWrite",
+        actions: [
+          "s3:PutObject",
+          "s3:GetObject",
+          "s3:ListBucket",
+          "s3:DeleteObject",
+        ],
+        resources: [
+          `arn:${partition}:s3:::${scope.configBucketPattern}`,
+          `arn:${partition}:s3:::${scope.configBucketPattern}/*`,
+        ],
+      }),
+    );
     const stackTagKey = "aws:ResourceTag/aws:cloudformation:stack-name";
 
     // CDK CLI deploys by assuming the bootstrap roles.
@@ -296,6 +352,47 @@ export class CiIdentityStack extends Stack {
         },
       ],
       true,
+    );
+  }
+
+  /**
+   * reap.py deletes closed PRs' stacks (CloudFormation reuses each stack's
+   * CDK execution role) and their CategorizationConfig parameter, which the
+   * configure script creates outside the stack.
+   */
+  private grantBranchTeardown(role: iam.Role): void {
+    const { account, region, partition } = this;
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "DeleteBranchStacks",
+        actions: ["cloudformation:DeleteStack"],
+        resources: [
+          `arn:${partition}:cloudformation:${region}:${account}:stack/${BRANCH_STACK_PATTERN}/*`,
+        ],
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "PassExecutionRoleForDelete",
+        actions: ["iam:PassRole"],
+        resources: [
+          `arn:${partition}:iam::${account}:role/cdk-${BOOTSTRAP_QUALIFIER}-cfn-exec-role-${account}-${region}`,
+        ],
+        conditions: {
+          StringEquals: {
+            "iam:PassedToService": "cloudformation.amazonaws.com",
+          },
+        },
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "DeleteBranchParameters",
+        actions: ["ssm:DeleteParameter"],
+        resources: [
+          `arn:${partition}:ssm:${region}:${account}:parameter/ProductCategorization/pr-*`,
+        ],
+      }),
     );
   }
 

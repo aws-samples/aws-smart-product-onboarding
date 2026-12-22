@@ -25,17 +25,17 @@ StringEquals:
   token.actions.githubusercontent.com:aud: sts.amazonaws.com
   token.actions.githubusercontent.com:sub: [repo:aws-samples/aws-smart-product-onboarding:environment:<name>, ...]
   token.actions.githubusercontent.com:repository_id: <githubRepositoryId>
-StringLike:
-  token.actions.githubusercontent.com:job_workflow_ref: aws-samples/aws-smart-product-onboarding/.github/workflows/*@refs/heads/main
+  token.actions.githubusercontent.com:job_workflow_ref: [aws-samples/aws-smart-product-onboarding/.github/workflows/<file>@refs/heads/main, ...]
 ```
 
 - `sub`: exact match, no wildcards. A job with no `environment:`, or a
   `pull_request` job, gets the `sub` value `...:pull_request` or
   `...:ref:...`, and STS refuses it.
 - `repository_id`: stops a recreated repository that reuses the name.
-- `job_workflow_ref`: only workflow files on `main` qualify. For a reusable
-  workflow, this claim names the called workflow file. A later change pins the
-  exact deploy workflow files.
+- `job_workflow_ref`: only these workflow files on `main` qualify. Demo role:
+  `demo-deploy.yml`. Branch-env role: `branch-env.yml`,
+  `branch-env-destroy.yml` and `branch-env-reaper.yml`. No credentialed job
+  calls a reusable workflow, so the claim names these files themselves.
 
 IAM enforces both extra claims. Maximum session duration is 1 hour.
 
@@ -51,6 +51,21 @@ Permissions, the same for both roles but scoped to their own environment:
   `AdminSetUserPassword`, for e2e test users, only on user pools whose
   `aws:cloudformation:stack-name` tag is `smart-product-onboarding` (demo) or
   matches `pr-*-smart-product-onboarding` (branch).
+- `cloudformation:DescribeStacks` on `*` (the reaper and the capacity check
+  list stacks; configure reads the `SSMParameterPrefix` output).
+- `dynamodb:DescribeTable` and `dynamodb:BatchGetItem` on the shared
+  `SmartProductOnboarding-english_vectors` table, for configure.
+- `s3:PutObject`, `GetObject`, `ListBucket` and `DeleteObject` on the
+  environment's own configuration bucket: demo
+  `smart-product-onboarding-configurationbucket*`, branch
+  `pr-*-smart-product-onboarding-configurationbucket*`.
+
+The branch-env role can also tear branch environments down (the reaper and the
+destroy-on-close workflow): `cloudformation:DeleteStack` on
+`pr-*-smart-product-onboarding` stacks, `iam:PassRole` on the CDK `cfn-exec`
+role only to CloudFormation (DeleteStack reuses the stack's role), and
+`ssm:DeleteParameter` on `/ProductCategorization/pr-*`. Neither role has IAM
+write permissions.
 
 Tags: `owner=<owner>`, `purpose=smart-product-onboarding-ci-identity`,
 `pace:lifecycle=long-lived`, `pace:review-date=<reviewDate>`.
@@ -155,4 +170,4 @@ aws iam get-role --role-name <branch-env-role-name> --query 'Role.AssumeRolePoli
 ```
 
 Each must show one `sts:AssumeRoleWithWebIdentity` statement with the conditions
-above. The only `*` allowed is the one in `job_workflow_ref`.
+above, with no `*` in any trust condition.

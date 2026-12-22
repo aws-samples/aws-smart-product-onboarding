@@ -52,36 +52,46 @@ describe("CiIdentityStack", () => {
     });
   });
 
+  const WF = "aws-samples/aws-smart-product-onboarding/.github/workflows/";
   test.each([
-    ["demo environment", [`${REPO}demo`]],
+    [
+      "demo environment",
+      [`${REPO}demo`],
+      [`${WF}demo-deploy.yml@refs/heads/main`],
+    ],
     [
       "branch-env-auto and branch-env-approval",
       [`${REPO}branch-env-auto`, `${REPO}branch-env-approval`],
+      [
+        `${WF}branch-env.yml@refs/heads/main`,
+        `${WF}branch-env-destroy.yml@refs/heads/main`,
+        `${WF}branch-env-reaper.yml@refs/heads/main`,
+      ],
     ],
-  ])("role for %s trusts exactly its environments", (text, subjects) => {
-    const role = roleByDescription(template, text);
-    const statements = role.Properties.AssumeRolePolicyDocument.Statement;
-    expect(statements).toHaveLength(1);
-    expect(statements[0]).toMatchObject({
-      Action: "sts:AssumeRoleWithWebIdentity",
-      Effect: "Allow",
-    });
-    // Exact match on the whole condition: no other keys or operators.
-    expect(statements[0].Condition).toEqual({
-      StringEquals: {
-        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": subjects,
-        "token.actions.githubusercontent.com:repository_id": "123456",
-      },
-      StringLike: {
-        "token.actions.githubusercontent.com:job_workflow_ref":
-          "aws-samples/aws-smart-product-onboarding/.github/workflows/*@refs/heads/main",
-      },
-    });
-    const condition = statements[0].Condition as Record<string, unknown>;
-    expect(JSON.stringify(condition.StringEquals)).not.toContain("*");
-    expect(role.Properties.MaxSessionDuration).toBe(3600);
-  });
+  ])(
+    "role for %s trusts exactly its environments and workflows",
+    (text, subjects, workflows) => {
+      const role = roleByDescription(template, text);
+      const statements = role.Properties.AssumeRolePolicyDocument.Statement;
+      expect(statements).toHaveLength(1);
+      expect(statements[0]).toMatchObject({
+        Action: "sts:AssumeRoleWithWebIdentity",
+        Effect: "Allow",
+      });
+      // Exact match on the whole condition: no other keys or operators.
+      expect(statements[0].Condition).toEqual({
+        StringEquals: {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": subjects,
+          "token.actions.githubusercontent.com:repository_id": "123456",
+          "token.actions.githubusercontent.com:job_workflow_ref": workflows,
+        },
+      });
+      const condition = statements[0].Condition as Record<string, unknown>;
+      expect(JSON.stringify(condition.StringEquals)).not.toContain("*");
+      expect(role.Properties.MaxSessionDuration).toBe(3600);
+    },
+  );
 
   test("roles assume only the default bootstrap roles", () => {
     const policies = template.findResources("AWS::IAM::Policy");
@@ -171,6 +181,38 @@ describe("CiIdentityStack", () => {
       ),
     );
     expect(policies).toHaveLength(2);
+  });
+
+  test("only the branch role may delete stacks and parameters", () => {
+    const sids = (text: string) => {
+      const role = Object.entries(
+        template.findResources("AWS::IAM::Role"),
+      ).find(([, r]) =>
+        (r as RoleResource).Properties.Description.includes(text),
+      )![0];
+      return Object.values(template.findResources("AWS::IAM::Policy"))
+        .filter((p) => JSON.stringify(p.Properties.Roles).includes(role))
+        .flatMap((p) =>
+          (p.Properties.PolicyDocument.Statement as Array<{ Sid: string }>).map(
+            (s) => s.Sid,
+          ),
+        );
+    };
+    const teardown = [
+      "DeleteBranchStacks",
+      "PassExecutionRoleForDelete",
+      "DeleteBranchParameters",
+    ];
+    const shared = [
+      "DescribeStacks",
+      "WordVectorsTableRead",
+      "ConfigurationBucketWrite",
+    ];
+    const branch = sids("branch-env-auto and branch-env-approval");
+    const demo = sids("demo environment");
+    expect(branch).toEqual(expect.arrayContaining([...teardown, ...shared]));
+    expect(demo).toEqual(expect.arrayContaining(shared));
+    expect(demo.filter((s) => teardown.includes(s))).toEqual([]);
   });
 
   test("outputs both role ARNs", () => {
