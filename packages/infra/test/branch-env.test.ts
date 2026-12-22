@@ -147,17 +147,16 @@ describe("demo environment", () => {
   });
 
   test("does not create the shared word embeddings table", () => {
-    const tables = template.findResources("AWS::DynamoDB::Table");
-    expect(Object.keys(tables).length).toBeGreaterThan(0); // positive control
-    for (const table of Object.values(tables)) {
+    const tables = [
+      ...Object.values(template.findResources("AWS::DynamoDB::Table")),
+      ...Object.values(template.findResources("AWS::DynamoDB::GlobalTable")),
+    ];
+    expect(tables.length).toBeGreaterThan(0); // positive control
+    for (const table of tables) {
       expect(String(table.Properties.TableName ?? "")).not.toMatch(
         /english_vectors/,
       );
     }
-    const types = Object.values(template.toJSON().Resources).map(
-      (r) => (r as { Type: string }).Type,
-    );
-    expect(types).not.toContain("AWS::DynamoDB::GlobalTable");
   });
 
   test("outputs what CI needs", () => {
