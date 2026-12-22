@@ -10,8 +10,8 @@ Safety model, ported from the FdA reap-orphan-envs.sh:
     shared stacks are never enumerated and a diffing bug cannot reach them.
   - round-trip guard: tags spo:env and spo:pr must both agree with the number in the stack name.
   - REAP_MAX (default 5): more candidates than that means the listing is wrong, so act on nothing.
-  - the SSM parameter <SsmPrefix>CategorizationConfig is deleted only after its stack is gone, and only
-    when the SsmPrefix stack output names this environment (pr-<n> as a whole path token).
+  - the SSM parameter <SSMParameterPrefix>/CategorizationConfig is deleted only after its stack is gone, and only
+    when the SSMParameterPrefix stack output names this environment (pr-<n> as a whole path token).
 
 usage: reap.py [--armed | --plan-only] [--ttl-days N] [--repo OWNER/NAME] [--pr N]
        --pr N considers only stack pr-N-smart-product-onboarding (teardown after PR close), with the same
@@ -97,7 +97,7 @@ def plan(stacks, open_prs, now, ttl_days=DEFAULT_TTL_DAYS):
         else:
             kept.append((name, "PR open and within TTL"))
             continue
-        reap.append({"name": name, "pr": n, "reason": reason, "ssm_prefix": _output(s, "SsmPrefix")})
+        reap.append({"name": name, "pr": n, "reason": reason, "ssm_prefix": _output(s, "SSMParameterPrefix")})
     return reap, refused, kept
 
 
@@ -118,7 +118,7 @@ def execute(item, aws=run_aws, log=print) -> bool:
         return False
     p = param_name(item["ssm_prefix"], item["pr"])
     if p is None:
-        log(f"reap: {name} deleted; no parameter deleted (SsmPrefix output {item['ssm_prefix']!r} does not name pr-{item['pr']})")
+        log(f"reap: {name} deleted; no parameter deleted (SSMParameterPrefix output {item['ssm_prefix']!r} does not name pr-{item['pr']})")
     else:
         try:
             aws("ssm", "delete-parameter", "--name", p)

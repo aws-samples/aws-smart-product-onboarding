@@ -137,12 +137,12 @@ class EnvNameTests(unittest.TestCase):
 
 def stack(name, env=None, pr=None, age_days=1, prefix=None):
     tags = ([{"Key": "spo:env", "Value": env}] if env else []) + ([{"Key": "spo:pr", "Value": pr}] if pr else [])
-    outs = [{"OutputKey": "SsmPrefix", "OutputValue": prefix}] if prefix else []
+    outs = [{"OutputKey": "SSMParameterPrefix", "OutputValue": prefix}] if prefix else []
     return {"StackName": name, "Tags": tags, "Outputs": outs, "CreationTime": (NOW - dt.timedelta(days=age_days)).isoformat()}
 
 
 def pr_stack(n, **kw):
-    return stack(f"pr-{n}-smart-product-onboarding", env=f"pr-{n}", pr=str(n), prefix=f"/pr-{n}/ProductCategorization/", **kw)
+    return stack(f"pr-{n}-smart-product-onboarding", env=f"pr-{n}", pr=str(n), prefix=f"/ProductCategorization/pr-{n}-", **kw)
 
 
 # The demo and shared stacks carry spo:env=pr-7 on purpose (a tagging mistake) and are old: only the name guard saves them.
@@ -198,7 +198,7 @@ class ReapTests(ReapBase, unittest.TestCase):
         self.assertEqual(aws.mutating, [
             ("cloudformation", "delete-stack", "--stack-name", "pr-1-smart-product-onboarding"),
             ("cloudformation", "wait", "stack-delete-complete", "--stack-name", "pr-1-smart-product-onboarding"),
-            ("ssm", "delete-parameter", "--name", "/pr-1/ProductCategorization/CategorizationConfig"),
+            ("ssm", "delete-parameter", "--name", "/ProductCategorization/pr-1-/CategorizationConfig"),
         ])
 
     def test_env_var_arms_and_plan_only_flag_wins(self):
@@ -241,10 +241,10 @@ class ReapTests(ReapBase, unittest.TestCase):
         self.assertEqual(len(aws.mutating), 21)
 
     def test_parameter_prefix_must_name_the_environment(self):
-        for prefix in ["/ProductCategorization/", "/pr-12/ProductCategorization/", "", "pr-1/x/"]:
+        for prefix in ["/ProductCategorization/", "/ProductCategorization/pr-12-", "", "pr-1/x/"]:
             with self.subTest(prefix):
                 self.assertIsNone(reap.param_name(prefix, 1))
-        self.assertEqual(reap.param_name("/pr-1/ProductCategorization/", 1), "/pr-1/ProductCategorization/CategorizationConfig")
+        self.assertEqual(reap.param_name("/ProductCategorization/pr-1-", 1), "/ProductCategorization/pr-1-/CategorizationConfig")
 
     def test_parameter_kept_when_stack_delete_fails(self):
         rc, aws, _ = self.go([pr_stack(1)], [], argv=["--armed"], fail_wait=True)
