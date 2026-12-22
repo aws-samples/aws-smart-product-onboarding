@@ -566,3 +566,45 @@ def test_bad_gpc_s3_uri_raises(tmp_path, uri):
 def test_bad_ssm_prefix_raises(prefix):
     with pytest.raises(cc.ConfigurationError, match="absolute path"):
         cc.normalize_ssm_prefix(prefix)
+
+
+def test_empty_stack_name_does_not_fall_back_to_the_default_deployment(monkeypatch, tmp_path):
+    steps = []
+    with pytest.raises(SystemExit) as exc:
+        _run_main(monkeypatch, tmp_path, ["--stack-name", ""], steps=steps)
+
+    assert exc.value.code == 1
+    assert steps == []
+
+
+def test_empty_gpc_s3_uri_is_rejected(monkeypatch, tmp_path, capsys):
+    ssm = FakeSsm({})
+    monkeypatch.setattr(cc.boto3, "client", lambda name, *a, **k: ssm)
+    with pytest.raises(SystemExit) as exc:
+        cc.main(["--gpc-s3-uri", "", "--data-dir", str(tmp_path)])
+
+    assert exc.value.code == 1
+    assert "--gpc-s3-uri must look like s3://bucket/key.json" in capsys.readouterr().err
+
+
+def test_require_existing_table_is_checked_with_skip_embeddings(monkeypatch, tmp_path):
+    steps = []
+    with pytest.raises(SystemExit):
+        _run_main(
+            monkeypatch,
+            tmp_path,
+            ["--ssm-prefix", BRANCH_PREFIX, "--require-existing-table", "--skip-embeddings"],
+            "CREATING",
+            steps=steps,
+        )
+
+    assert steps == []
+
+
+def test_gpc_s3_key_is_passed_unchanged(monkeypatch, tmp_path):
+    s3 = MagicMock()
+    monkeypatch.setattr(cc.boto3, "client", lambda *a, **k: s3)
+
+    cc.download_gpc_file("s3://shared-bucket/category-trees/GPC#2?.json", tmp_path)
+
+    assert s3.download_file.call_args.args[:2] == ("shared-bucket", "category-trees/GPC#2?.json")

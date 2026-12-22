@@ -14,9 +14,9 @@ The script and the notebooks need these permissions in the account and Region of
 - `s3:PutObject`, `s3:GetObject`, `s3:ListBucket` and `s3:DeleteObject` on the configuration bucket
 - `dynamodb:DescribeTable`, `dynamodb:ImportTable`, `dynamodb:BatchGetItem` and `dynamodb:GetItem` on the `SmartProductOnboarding-english_vectors` table, and `dynamodb:DescribeImport` on its imports (`table/SmartProductOnboarding-english_vectors/import/*`). `dynamodb:DescribeTable` is needed on first-time setup too, to check whether the table exists. `dynamodb:GetItem` is only used by notebook 2. A first import also needs the CloudWatch Logs permissions listed in [Requesting a table import in DynamoDB](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/S3DataImport.Requesting.html).
 - `iam:GetPolicy`, `iam:GetPolicyVersion` and `iam:CreatePolicyVersion` on the word embeddings policy
-- With `--stack-name`: `cloudformation:DescribeStacks` on that stack. With `--gpc-s3-uri`: `s3:GetObject` on that object.
+- With `--stack-name`: `cloudformation:DescribeStacks` on that stack. With `--gpc-s3-uri`: `s3:GetObject` on that object. The CI example below also reads the shared bucket name, which needs `ssm:GetParameter` on `/smart-product-onboarding/shared-data/bucket-name`.
 
-For a branch deployment, the parameters are under `/ProductCategorization/<branch>-/` instead of `/ProductCategorization/` (see [Configuring a branch deployment](#configuring-a-branch-deployment-or-running-in-ci)).
+For a branch deployment, the parameters are under `/ProductCategorization/<branch>-/` instead of `/ProductCategorization/`, so grant the SSM permissions above on that prefix (see [Configuring a branch deployment](#configuring-a-branch-deployment-or-running-in-ci)).
 
 The optional experiments at the end of notebook 2 also call Amazon Bedrock and create and delete their own DynamoDB table.
 
@@ -119,7 +119,7 @@ The script never prompts, so it can run in CI. By default it configures the depl
 | `--ssm-prefix /ProductCategorization/<branch>-/` | Read and write the parameters under this prefix (default `/ProductCategorization/`) |
 | `--stack-name <stack>` | Read the prefix from the stack's `SSMParameterPrefix` output instead |
 | `--gpc-s3-uri s3://<bucket>/<key>` | Download the GPC file from S3 into `--data-dir` instead of passing `--gpc-file` |
-| `--require-existing-table` | Fail before any processing if the word vectors table doesn't exist or isn't `ACTIVE`, instead of importing it |
+| `--require-existing-table` | Fail before any processing if the word vectors table doesn't exist or isn't `ACTIVE`, instead of importing it (also with `--skip-embeddings`) |
 | `--strict` | Fail if the word embeddings IAM policy can't be updated, instead of printing a warning. Without it the run succeeds, but the functions can't read the table |
 
 For example:

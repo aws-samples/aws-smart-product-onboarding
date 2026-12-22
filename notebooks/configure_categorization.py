@@ -639,16 +639,16 @@ def ssm_prefix_from_stack(stack_name: str) -> str:
 
 def download_gpc_file(uri: str, data_dir: Path) -> Path:
     """Download the GPC file from an s3://bucket/key URI into data_dir and return its path"""
-    parsed = urlparse(uri)
-    key = parsed.path.lstrip("/")
-    if parsed.scheme != "s3" or not parsed.netloc or not key or key.endswith("/"):
+    # Split by hand: urlparse would treat "#" or "?" in the key as a fragment or query
+    bucket, _, key = uri.removeprefix("s3://").partition("/") if uri.startswith("s3://") else ("", "", "")
+    if not bucket or not key or key.endswith("/"):
         raise ConfigurationError(f"--gpc-s3-uri must look like s3://bucket/key.json, got {uri!r}")
     data_dir.mkdir(parents=True, exist_ok=True)
     target = data_dir / Path(key).name
     print(f"Downloading GPC file from {uri}...")
     s3 = boto3.client("s3")
     try:
-        s3.download_file(parsed.netloc, key, str(target))
+        s3.download_file(bucket, key, str(target))
     except s3.exceptions.ClientError as e:
         raise ConfigurationError(f"Could not download the GPC file from {uri}: {e}") from e
     return target
@@ -1173,7 +1173,10 @@ Examples:
         sys.exit(1)
 
     try:
-        if args.stack_name:
+        # An empty value (e.g. an unset CI variable) must not fall back to the default deployment
+        if args.stack_name == "":
+            raise ConfigurationError("--stack-name is empty")
+        if args.stack_name is not None:
             ssm_prefix = ssm_prefix_from_stack(args.stack_name)
         else:
             ssm_prefix = normalize_ssm_prefix(args.ssm_prefix)
@@ -1181,12 +1184,12 @@ Examples:
         vector_table_name = f"{VECTOR_TABLE_PREFIX}english_vectors"
 
         # Check the shared table before the slow steps, so a branch run fails within seconds
-        if args.require_existing_table and not args.skip_embeddings:
+        if args.require_existing_table:
             if not vector_table_is_active(boto3.client("dynamodb"), vector_table_name):
                 raise missing_table_error(vector_table_name)
             print(f"Word vectors table {vector_table_name} is ACTIVE")
 
-        if args.gpc_s3_uri:
+        if args.gpc_s3_uri is not None:
             args.gpc_file = download_gpc_file(args.gpc_s3_uri, args.data_dir)
 
         # Step 1: Process category tree
