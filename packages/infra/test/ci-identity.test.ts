@@ -17,6 +17,7 @@ function synth(email?: string) {
     env: { region: "us-east-1" },
     owner: "test-owner",
     reviewDate: "2000-01-01",
+    githubRepositoryId: "123456",
     budgetNotificationEmail: email,
   });
   app.synth();
@@ -64,16 +65,21 @@ describe("CiIdentityStack", () => {
     expect(statements[0]).toMatchObject({
       Action: "sts:AssumeRoleWithWebIdentity",
       Effect: "Allow",
-      Condition: {
-        StringEquals: {
-          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": subjects,
-        },
+    });
+    // Exact match on the whole condition: no other keys or operators.
+    expect(statements[0].Condition).toEqual({
+      StringEquals: {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+        "token.actions.githubusercontent.com:sub": subjects,
+        "token.actions.githubusercontent.com:repository_id": "123456",
+      },
+      StringLike: {
+        "token.actions.githubusercontent.com:job_workflow_ref":
+          "aws-samples/aws-smart-product-onboarding/.github/workflows/*@refs/heads/main",
       },
     });
     const condition = statements[0].Condition as Record<string, unknown>;
-    expect(Object.keys(condition)).toEqual(["StringEquals"]);
-    expect(JSON.stringify(condition)).not.toContain("*");
+    expect(JSON.stringify(condition.StringEquals)).not.toContain("*");
     expect(role.Properties.MaxSessionDuration).toBe(3600);
   });
 

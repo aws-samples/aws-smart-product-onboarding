@@ -24,12 +24,20 @@ Trust conditions on both roles:
 StringEquals:
   token.actions.githubusercontent.com:aud: sts.amazonaws.com
   token.actions.githubusercontent.com:sub: [repo:aws-samples/aws-smart-product-onboarding:environment:<name>, ...]
+  token.actions.githubusercontent.com:repository_id: <githubRepositoryId>
+StringLike:
+  token.actions.githubusercontent.com:job_workflow_ref: aws-samples/aws-smart-product-onboarding/.github/workflows/*@refs/heads/main
 ```
 
-Exact matches only, with no wildcards. A job with no `environment:`, or a
-`pull_request` job, gets the `sub` value `...:pull_request` or `...:ref:...`,
-and STS refuses it. The roles do not depend on the `job_workflow_ref` or
-`repository_id` claims. Maximum session duration is 1 hour.
+- `sub`: exact match, no wildcards. A job with no `environment:`, or a
+  `pull_request` job, gets the `sub` value `...:pull_request` or
+  `...:ref:...`, and STS refuses it.
+- `repository_id`: stops a recreated repository that reuses the name.
+- `job_workflow_ref`: only workflow files on `main` qualify. For a reusable
+  workflow, this claim names the called workflow file. A later change pins the
+  exact deploy workflow files.
+
+IAM enforces both extra claims. Maximum session duration is 1 hour.
 
 Permissions, the same for both roles but scoped to their own environment:
 
@@ -57,6 +65,7 @@ variables.
 |---|---|---|
 | `owner` | yes | `owner` tag: the people who own the account (aliases) |
 | `reviewDate` | yes | `pace:review-date` tag, `YYYY-MM-DD` |
+| `githubRepositoryId` | yes | `repository_id` trust condition. Get it with `gh api repos/aws-samples/aws-smart-product-onboarding -q .id` |
 | `budgetNotificationEmail` | no | Budget alert recipient. Without it the budget has no alerts |
 
 The account comes from your credentials (`CDK_DEFAULT_ACCOUNT`). The region is
@@ -95,7 +104,8 @@ one per URL), and no other stack may own the SSM parameter
 cd packages/infra
 export AWS_PROFILE=<admin-profile>
 CI_APP='npx ts-node -P tsconfig.json --prefer-ts-exts src/ci/main.ts'
-CTX=(-c owner=<aliases> -c reviewDate=<YYYY-MM-DD> -c budgetNotificationEmail=<email>)
+CTX=(-c owner=<aliases> -c reviewDate=<YYYY-MM-DD> -c githubRepositoryId=<id>
+     -c budgetNotificationEmail=<email>)
 
 pnpm exec cdk synth -a "$CI_APP" "${CTX[@]}"
 pnpm exec cdk deploy smart-product-onboarding-ci-identity -a "$CI_APP" "${CTX[@]}"
@@ -142,5 +152,5 @@ aws iam get-role --role-name <demo-role-name> --query 'Role.AssumeRolePolicyDocu
 aws iam get-role --role-name <branch-env-role-name> --query 'Role.AssumeRolePolicyDocument'
 ```
 
-Each must show one `sts:AssumeRoleWithWebIdentity` statement with the
-`StringEquals` conditions above, and no `*`.
+Each must show one `sts:AssumeRoleWithWebIdentity` statement with the conditions
+above. The only `*` allowed is the one in `job_workflow_ref`.

@@ -24,6 +24,13 @@ export const GITHUB_REPOSITORY = "aws-samples/aws-smart-product-onboarding";
 
 export const GITHUB_OIDC_HOST = "token.actions.githubusercontent.com";
 
+/**
+ * Workflows on main may assume the roles (the `job_workflow_ref` claim).
+ * shortcut: any workflow file on main; pin the exact deploy workflow files
+ * once they exist.
+ */
+export const MAIN_WORKFLOW_REF = `${GITHUB_REPOSITORY}/.github/workflows/*@refs/heads/main`;
+
 /** GitHub environment the demo deploy runs in. */
 export const DEMO_ENVIRONMENT = "demo";
 
@@ -53,6 +60,8 @@ export interface CiIdentityStackProps extends StackProps {
   readonly owner: string;
   /** Value of the `pace:review-date` tag, YYYY-MM-DD. */
   readonly reviewDate: string;
+  /** Numeric GitHub repository id (the `repository_id` OIDC claim). */
+  readonly githubRepositoryId: string;
   /** Email that receives budget alerts. No subscriber is created when unset. */
   readonly budgetNotificationEmail?: string;
 }
@@ -85,6 +94,7 @@ export class CiIdentityStack extends Stack {
       "DemoDeployRole",
       provider,
       [environmentSubject(DEMO_ENVIRONMENT)],
+      props.githubRepositoryId,
       "Assumed by GitHub Actions jobs in the demo environment (main only).",
     );
     this.grantCommon(demoRole, sharedDataBucket, {
@@ -96,6 +106,7 @@ export class CiIdentityStack extends Stack {
       "BranchEnvDeployRole",
       provider,
       BRANCH_ENVIRONMENTS.map(environmentSubject),
+      props.githubRepositoryId,
       "Assumed by GitHub Actions jobs in the branch-env-auto and branch-env-approval environments.",
     );
     this.grantCommon(branchRole, sharedDataBucket, {
@@ -160,6 +171,7 @@ export class CiIdentityStack extends Stack {
     id: string,
     provider: iam.IOidcProvider,
     subjects: string[],
+    repositoryId: string,
     description: string,
   ): iam.Role {
     return new iam.Role(this, id, {
@@ -169,6 +181,11 @@ export class CiIdentityStack extends Stack {
         StringEquals: {
           [`${GITHUB_OIDC_HOST}:aud`]: "sts.amazonaws.com",
           [`${GITHUB_OIDC_HOST}:sub`]: subjects,
+          // Guards against a deleted repository's name being reused.
+          [`${GITHUB_OIDC_HOST}:repository_id`]: repositoryId,
+        },
+        StringLike: {
+          [`${GITHUB_OIDC_HOST}:job_workflow_ref`]: MAIN_WORKFLOW_REF,
         },
       }),
     });
