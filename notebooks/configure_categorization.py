@@ -613,6 +613,14 @@ def missing_table_error(table_name: str) -> "ConfigurationError":
     )
 
 
+def aws_error(e: Exception) -> str:
+    """Name an error without its message: an AccessDenied message names the caller's ARN, which CI logs would show"""
+    response = getattr(e, "response", None)
+    if isinstance(response, dict) and "Error" in response:
+        return response["Error"].get("Code", type(e).__name__)
+    return type(e).__name__
+
+
 def normalize_ssm_prefix(prefix: str) -> str:
     """Return the prefix with exactly one trailing slash, the form the parameter names are built from.
 
@@ -635,7 +643,7 @@ def ssm_prefix_from_stack(stack_name: str) -> str:
     except cfn.exceptions.ClientError as e:
         # Only the error code: an AccessDenied message names the caller's ARN, which CI logs would show
         raise ConfigurationError(
-            f"Could not read stack {stack_name} ({e.response['Error']['Code']}). "
+            f"Could not read stack {stack_name} ({aws_error(e)}). "
             "It needs to exist and allow cloudformation:DescribeStacks."
         ) from None
     outputs = {o["OutputKey"]: o["OutputValue"] for o in stacks[0].get("Outputs", [])}
@@ -648,17 +656,18 @@ def download_gpc_file(uri: str, data_dir: Path) -> Path:
     """Download the GPC file from an s3://bucket/key URI into data_dir and return its path"""
     # Split by hand: urlparse would treat "#" or "?" in the key as a fragment or query
     bucket, _, key = uri.removeprefix("s3://").partition("/") if uri.startswith("s3://") else ("", "", "")
-    if not bucket or not key or key.endswith("/"):
+    if not bucket or not key or Path(key).name in ("", ".", "..") or key.endswith("/"):
         raise ConfigurationError(f"--gpc-s3-uri must look like s3://bucket/key.json, got {uri!r}")
-    data_dir.mkdir(parents=True, exist_ok=True)
-    target = data_dir / Path(key).name
+    # A folder of its own, so a download never replaces a GPC file the user saved in data_dir
+    target = data_dir / "s3-download" / Path(key).name
+    target.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading GPC file from {uri}...")
     s3 = boto3.client("s3")
     try:
         s3.download_file(bucket, key, str(target))
     except s3.exceptions.ClientError as e:
         raise ConfigurationError(
-            f"Could not download the GPC file from {uri} ({e.response['Error']['Code']}). "
+            f"Could not download the GPC file from {uri} ({aws_error(e)}). "
             "It needs to exist and allow s3:GetObject."
         ) from None
     return target
@@ -911,7 +920,7 @@ class VectorEmbeddingsProcessor:
                     PolicyArn=word_embeddings_policy_arn, VersionId=default_version
                 )["PolicyVersion"]["Document"]
             except Exception as e:  # without read access, write the version as before
-                print(f"Could not read the current IAM policy ({e}); updating it")
+                print(f"Could not read the current IAM policy ({aws_error(e)}); updating it")
                 current_document = None
             if current_document == policy_document:
                 print("IAM policy already grants access to the embeddings table")
@@ -926,10 +935,10 @@ class VectorEmbeddingsProcessor:
         except Exception as e:
             if self.strict:
                 raise ConfigurationError(
-                    f"Could not update the word embeddings IAM policy ({e}); the categorization "
+                    f"Could not update the word embeddings IAM policy ({aws_error(e)}); the categorization "
                     "functions can't read the word vectors table until it grants access."
                 ) from e
-            print(f"Warning: Could not update IAM policy: {e}")
+            print(f"Warning: Could not update IAM policy: {aws_error(e)}")
 
     def save_category_vectors(self, category_vectors: Dict):
         """Save category vectors to file"""

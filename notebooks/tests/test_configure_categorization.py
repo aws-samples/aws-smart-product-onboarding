@@ -554,11 +554,13 @@ def test_gpc_file_is_downloaded_from_s3(monkeypatch, tmp_path):
 
     path = cc.download_gpc_file("s3://shared-bucket/category-trees/gpc/GPC.json", tmp_path)
 
-    assert path == tmp_path / "GPC.json"
+    assert path == tmp_path / "s3-download" / "GPC.json"  # never replaces a file saved in data_dir
     s3.download_file.assert_called_once_with("shared-bucket", "category-trees/gpc/GPC.json", str(path))
 
 
-@pytest.mark.parametrize("uri", ["https://bucket/key.json", "s3://bucket", "s3://bucket/dir/", "s3:///key.json"])
+@pytest.mark.parametrize(
+    "uri", ["https://bucket/key.json", "s3://bucket", "s3://bucket/dir/", "s3:///key.json", "s3://bucket/a/.."]
+)
 def test_bad_gpc_s3_uri_raises(tmp_path, uri):
     with pytest.raises(cc.ConfigurationError, match="s3://bucket/key.json"):
         cc.download_gpc_file(uri, tmp_path)
@@ -635,3 +637,18 @@ def test_denied_lookups_do_not_print_the_caller_arn(monkeypatch, tmp_path, call)
 
     assert "AccessDenied" in str(exc.value)
     assert account not in str(exc.value) and exc.value.__cause__ is None
+
+
+def test_strict_iam_failure_does_not_print_the_caller_arn(monkeypatch, tmp_path, capsys):
+    account = "9" * 12
+    iam = MagicMock()
+    for method in (iam.get_policy, iam.create_policy_version):
+        method.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": f"User: arn:aws:sts::{account}:assumed-role/ci/s"}}, "Op"
+        )
+    with pytest.raises(SystemExit):
+        _run_main(monkeypatch, tmp_path, ["--ssm-prefix", BRANCH_PREFIX, "--strict"], iam=iam)
+
+    out = capsys.readouterr()
+    assert "AccessDenied" in out.err
+    assert account not in out.out + out.err
