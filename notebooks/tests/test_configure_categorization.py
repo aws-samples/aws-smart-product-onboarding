@@ -7,12 +7,14 @@ from unittest.mock import MagicMock
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from botocore.stub import Stubber
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import configure_categorization as cc  # noqa: E402
 from amzn_smart_product_onboarding_metaclasses.text_cleaner import TextCleaner  # noqa: E402
+
+import configure_categorization as cc  # noqa: E402
 
 TABLE = f"{cc.VECTOR_TABLE_PREFIX}english_vectors"
 
@@ -562,7 +564,7 @@ def test_bad_gpc_s3_uri_raises(tmp_path, uri):
         cc.download_gpc_file(uri, tmp_path)
 
 
-@pytest.mark.parametrize("prefix", ["ProductCategorization/", "/", ""])
+@pytest.mark.parametrize("prefix", ["ProductCategorization/", "/", "", "/ProductCategorization/pr-123- "])
 def test_bad_ssm_prefix_raises(prefix):
     with pytest.raises(cc.ConfigurationError, match="absolute path"):
         cc.normalize_ssm_prefix(prefix)
@@ -608,3 +610,28 @@ def test_gpc_s3_key_is_passed_unchanged(monkeypatch, tmp_path):
     cc.download_gpc_file("s3://shared-bucket/category-trees/GPC#2?.json", tmp_path)
 
     assert s3.download_file.call_args.args[:2] == ("shared-bucket", "category-trees/GPC#2?.json")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: cc.ssm_prefix_from_stack("pr-123-smart-product-onboarding"),
+        lambda: cc.download_gpc_file("s3://shared-bucket/gpc.json", Path("/nonexistent-dir-for-test")),
+    ],
+)
+def test_denied_lookups_do_not_print_the_caller_arn(monkeypatch, tmp_path, call):
+    account = "9" * 12
+    arn = f"arn:aws:sts::{account}:assumed-role/ci/session"
+    denied = ClientError({"Error": {"Code": "AccessDenied", "Message": f"User: {arn} is not authorized"}}, "Op")
+    client = MagicMock()
+    client.exceptions.ClientError = ClientError
+    client.describe_stacks.side_effect = denied
+    client.download_file.side_effect = denied
+    monkeypatch.setattr(cc.boto3, "client", lambda *a, **k: client)
+    monkeypatch.setattr(cc.Path, "mkdir", lambda *a, **k: None)
+
+    with pytest.raises(cc.ConfigurationError) as exc:
+        call()
+
+    assert "AccessDenied" in str(exc.value)
+    assert account not in str(exc.value) and exc.value.__cause__ is None

@@ -619,8 +619,11 @@ def normalize_ssm_prefix(prefix: str) -> str:
     The stack's SSMParameterPrefix output has no trailing slash (/ProductCategorization or
     /ProductCategorization/<branch>-), and the parameters sit under it (<prefix>/ConfigurationBucket).
     """
-    if not prefix.startswith("/") or not prefix.strip("/"):
-        raise ConfigurationError(f"SSM prefix must be an absolute path such as /ProductCategorization/, got {prefix!r}")
+    if not re.fullmatch(r"/[a-zA-Z0-9_.\-/]+", prefix) or not prefix.strip("/"):
+        raise ConfigurationError(
+            f"SSM prefix must be an absolute path of letters, digits and _.-/ such as /ProductCategorization/, "
+            f"got {prefix!r}"
+        )
     return prefix.rstrip("/") + "/"
 
 
@@ -630,7 +633,11 @@ def ssm_prefix_from_stack(stack_name: str) -> str:
     try:
         stacks = cfn.describe_stacks(StackName=stack_name)["Stacks"]
     except cfn.exceptions.ClientError as e:
-        raise ConfigurationError(f"Could not read stack {stack_name}: {e}") from e
+        # Only the error code: an AccessDenied message names the caller's ARN, which CI logs would show
+        raise ConfigurationError(
+            f"Could not read stack {stack_name} ({e.response['Error']['Code']}). "
+            "It needs to exist and allow cloudformation:DescribeStacks."
+        ) from None
     outputs = {o["OutputKey"]: o["OutputValue"] for o in stacks[0].get("Outputs", [])}
     if "SSMParameterPrefix" not in outputs:
         raise ConfigurationError(f"Stack {stack_name} has no SSMParameterPrefix output")
@@ -650,7 +657,10 @@ def download_gpc_file(uri: str, data_dir: Path) -> Path:
     try:
         s3.download_file(bucket, key, str(target))
     except s3.exceptions.ClientError as e:
-        raise ConfigurationError(f"Could not download the GPC file from {uri}: {e}") from e
+        raise ConfigurationError(
+            f"Could not download the GPC file from {uri} ({e.response['Error']['Code']}). "
+            "It needs to exist and allow s3:GetObject."
+        ) from None
     return target
 
 
