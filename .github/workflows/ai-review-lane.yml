@@ -61,7 +61,7 @@ jobs:
       - name: Skip when the review role is not configured
         id: configured
         env:
-          ROLE: ${{ vars.AI_REVIEW_ROLE_ARN }}
+          ROLE: ${{ secrets.AI_REVIEW_ROLE_ARN }}
         run: |
           if [ -z "$ROLE" ]; then
             echo "::notice::AI_REVIEW_ROLE_ARN is not set; skipping the $LANE review."
@@ -90,7 +90,7 @@ jobs:
         if: steps.configured.outputs.ok == 'true'
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: ${{ vars.AI_REVIEW_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AI_REVIEW_ROLE_ARN }}
           role-session-name: ai-review-${{ github.run_id }}-${{ inputs.lane }}
           aws-region: us-west-2
           mask-aws-account-id: true

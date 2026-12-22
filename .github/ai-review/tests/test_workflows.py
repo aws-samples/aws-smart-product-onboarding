@@ -117,7 +117,9 @@ class Hardening(unittest.TestCase):
 
     def test_oidc_scoped_by_environment(self):
         self.assertIn("environment: ai-review", LANE)
-        self.assertIn("role-to-assume: ${{ vars.AI_REVIEW_ROLE_ARN }}", LANE)
+        self.assertIn("role-to-assume: ${{ secrets.AI_REVIEW_ROLE_ARN }}", LANE)
+        # a variable is printed in the public run logs; the secret is masked
+        self.assertNotIn("vars.AI_REVIEW_ROLE_ARN", LANE + PR + COMMAND + DISPATCH)
         self.assertNotRegex(LANE + PR + COMMAND + DISPATCH, r"\d{12}")
 
     def test_iam_policy_covers_exactly_the_lane_models(self):

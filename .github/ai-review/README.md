@@ -51,8 +51,10 @@ them should be made required.
    call `bedrock:InvokeModel` (which authorizes Converse) on the two global inference profiles, and
    on their models through those profiles.
 2. Create a repository environment named `ai-review`.
-3. Store the stack's `RoleArn` output in the repository variable `AI_REVIEW_ROLE_ARN`. Until it is
-   set, the lanes post a neutral "not configured" check and stop.
+3. Store the stack's `RoleArn` output as the secret `AI_REVIEW_ROLE_ARN` on the `ai-review`
+   environment (`gh secret set AI_REVIEW_ROLE_ARN --env ai-review`). A secret is masked in the run
+   logs, which are public on a public repository; a variable is printed. Until it is set, the lanes
+   post a neutral "not configured" check and stop.
 
 ## Tests
 
