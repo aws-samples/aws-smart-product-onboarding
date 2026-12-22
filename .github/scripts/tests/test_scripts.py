@@ -90,7 +90,7 @@ class GateTests(unittest.TestCase):
             "fork check": ("same_repo = (", "same_repo = True or ("),
             "permission check": ("if permission not in ALLOWED_PERMISSIONS:", "if False:"),
             "bot check": ("elif is_bot:", "elif False:"),
-            "fail closed on lookup error": ("reason = f\"permission lookup for {user} failed ({e.code})\"  # fail closed", "permission = 'write'"),
+            "fail closed on lookup error": ("reason = \"permission lookup for the author failed\"  # fail closed", "permission = 'write'"),
             "sha pin": ("if head != sha:", "if False:"),
             "open check": ('if pr.get("state") != "open":', "if False:"),
         }

@@ -64,22 +64,21 @@ def decide(repo: str, pr_number: str, sha: str, get=gh_get) -> dict:
     if not same_repo:
         reason = "the PR head is not in this repository (fork)"
     elif is_bot:
-        reason = f"{user} is a bot"
+        reason = "the author is a bot"
     else:
         try:
             permission = get(f"/repos/{repo}/collaborators/{urllib.parse.quote(user, safe='')}/permission").get("permission", "")
         except urllib.error.HTTPError as e:
-            reason = f"permission lookup for {user} failed ({e.code})"  # fail closed
+            reason = "permission lookup for the author failed"  # fail closed
         else:
             if permission not in ALLOWED_PERMISSIONS:
-                reason = f"{user} has '{permission}' permission, needs write or admin"
+                reason = "the author needs write or admin permission"
     trusted = not reason
     return {
         "trusted": str(trusted).lower(),
         "environment": ENV_TRUSTED if trusted else ENV_APPROVAL,
-        "head_sha": head,
-        "pr": str(pr_number),
-        "author": user,
+        "head_sha": sha,  # validated 40-hex and equal to the PR head
+        "pr": str(int(pr_number)),
         "reason": reason or "same-repository PR by a user with write or admin permission",
     }
 
