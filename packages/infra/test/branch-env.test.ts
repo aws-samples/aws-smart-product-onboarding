@@ -154,9 +154,10 @@ describe("demo environment", () => {
         /english_vectors/,
       );
     }
-    expect(JSON.stringify(template.toJSON().Resources)).not.toMatch(
-      /AWS::DynamoDB::GlobalTable/,
+    const types = Object.values(template.toJSON().Resources).map(
+      (r) => (r as { Type: string }).Type,
     );
+    expect(types).not.toContain("AWS::DynamoDB::GlobalTable");
   });
 
   test("outputs what CI needs", () => {
