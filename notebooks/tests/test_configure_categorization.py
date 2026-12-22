@@ -35,6 +35,9 @@ def _processor(table_status):
     processor.word_map = {"skate": ["10008489"], "asbestos": ["10008511"]}
     processor.data_dir = Path(".")
     processor.config_bucket = "bucket"
+    processor.ssm_prefix = cc.SSM_PREFIX
+    processor.require_existing_table = False
+    processor.strict = False
     processor.ddb = boto3.client(
         "dynamodb", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing"
     )
@@ -96,6 +99,8 @@ def test_table_that_is_not_active_raises():
 
 def _policy_processor(current_resource):
     processor = cc.VectorEmbeddingsProcessor.__new__(cc.VectorEmbeddingsProcessor)
+    processor.ssm_prefix = cc.SSM_PREFIX
+    processor.strict = False
     processor.ssm = MagicMock()
     processor.ssm.get_parameter.return_value = {"Parameter": {"Value": "policy-arn"}}
     processor.iam = MagicMock()
@@ -103,7 +108,13 @@ def _policy_processor(current_resource):
     statement = {
         "Sid": "wordembeddings",
         "Effect": "Allow",
-        "Action": ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:Scan", "dynamodb:Query", "dynamodb:ConditionCheckItem"],
+        "Action": [
+            "dynamodb:GetItem",
+            "dynamodb:BatchGetItem",
+            "dynamodb:Scan",
+            "dynamodb:Query",
+            "dynamodb:ConditionCheckItem",
+        ],
         "Resource": current_resource,
     }
     processor.iam.get_policy_version.return_value = {
@@ -323,7 +334,23 @@ def test_unexpected_gpc_format_raises(gpc):
 
 
 def test_gpc_tree_is_parsed():
-    gpc = {"Schema": [_node(1, 14000000, "Lighting", [_node(2, 14010000, "Lighting", [_node(3, 14010100, "Lamps", [_node(4, 10008494, "Lamp", [_node(5, 20000001, "Colour")])])])])]}
+    gpc = {
+        "Schema": [
+            _node(
+                1,
+                14000000,
+                "Lighting",
+                [
+                    _node(
+                        2,
+                        14010000,
+                        "Lighting",
+                        [_node(3, 14010100, "Lamps", [_node(4, 10008494, "Lamp", [_node(5, 20000001, "Colour")])])],
+                    )
+                ],
+            )
+        ]
+    }
     cc.validate_gpc(gpc)
 
     tree = {cat["id"]: cat for cat in cc.iterate_category_tree(gpc["Schema"][0])}
@@ -348,3 +375,194 @@ def test_singularize_exceptions(title, expected):
     )
 
     assert cleaner.clean_text(title) == expected
+
+
+# --- environment selection, shared table and strict mode ---
+
+BRANCH_PREFIX = "/ProductCategorization/pr-123-/"
+DEMO_CONFIG = "/ProductCategorization/CategorizationConfig"
+
+
+class FakeSsm:
+    """Records every parameter name the script reads or writes."""
+
+    class exceptions:
+        ParameterNotFound = type("ParameterNotFound", (Exception,), {})
+
+    def __init__(self, values):
+        self.values = dict(values)
+        self.names = []
+
+    def get_parameter(self, Name):
+        self.names.append(Name)
+        if Name not in self.values:
+            raise self.exceptions.ParameterNotFound(Name)
+        return {"Parameter": {"Value": self.values[Name]}}
+
+    def put_parameter(self, Name, Value, **kwargs):
+        self.names.append(Name)
+        self.values[Name] = Value
+
+
+def _ddb(table_status):
+    ddb = _client("dynamodb")
+    stubber = Stubber(ddb)
+    for _ in range(2):  # the early check in main, then process_embeddings
+        if table_status is None:
+            stubber.add_client_error("describe_table", "ResourceNotFoundException")
+        else:
+            stubber.add_response("describe_table", {"Table": {"TableStatus": table_status}})
+    stubber.activate()
+    return ddb
+
+
+def _run_main(monkeypatch, tmp_path, argv, table_status="ACTIVE", iam=None, steps=None):
+    """Run main() with the local processing steps and every AWS client faked; return the fake SSM client."""
+    ssm = FakeSsm(
+        {
+            f"{BRANCH_PREFIX}ConfigurationBucket": "branch-bucket",
+            f"{BRANCH_PREFIX}WordEmbeddingsPolicyArn": "branch-policy",
+            "/ProductCategorization/ConfigurationBucket": "demo-bucket",
+            "/ProductCategorization/WordEmbeddingsPolicyArn": "demo-policy",
+            DEMO_CONFIG: "{}",
+        }
+    )
+    clients = {
+        "ssm": ssm,
+        "dynamodb": _ddb(table_status),
+        "iam": iam or MagicMock(),
+        "s3": MagicMock(),
+        "cloudformation": MagicMock(),
+    }
+    clients["cloudformation"].describe_stacks.return_value = {
+        "Stacks": [{"Outputs": [{"OutputKey": "SSMParameterPrefix", "OutputValue": BRANCH_PREFIX.rstrip("/")}]}]
+    }
+    monkeypatch.setattr(cc.boto3, "client", lambda name, *a, **k: clients[name])
+    ddbr = MagicMock()
+    ddbr.Table.return_value.table_arn = "table-arn"
+    monkeypatch.setattr(cc.boto3, "resource", lambda *a, **k: ddbr)
+
+    tree = MagicMock()
+    steps = [] if steps is None else steps
+    monkeypatch.setattr(cc, "CategoryTreeProcessor", lambda *a: steps.append("tree") or tree)
+    generator = MagicMock()
+    generator.generate_metaclasses.return_value = ({"lamp": ["10"]}, None, None)
+    monkeypatch.setattr(cc, "MetaclassGenerator", lambda *a: generator)
+    monkeypatch.setattr(cc, "generate_always_categories", lambda *a: [])
+    monkeypatch.setattr(cc, "validate_configuration", lambda *a, **k: None)
+    monkeypatch.setattr(cc, "upload_to_s3", lambda data_dir, bucket, keep=None: {"bucket": bucket})
+    monkeypatch.setattr(
+        cc.VectorEmbeddingsProcessor, "_build_category_vectors", lambda self, table: {"lamp": [1.0, 0.0]}
+    )
+    monkeypatch.setattr(cc.VectorEmbeddingsProcessor, "_import_vectors", MagicMock())
+    gpc = tmp_path / "gpc.json"
+    gpc.write_text("{}")
+
+    cc.main(["--gpc-file", str(gpc), "--data-dir", str(tmp_path), *argv])
+    return ssm, clients
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--ssm-prefix", BRANCH_PREFIX],
+        ["--ssm-prefix", "/ProductCategorization/pr-123-"],
+        ["--stack-name", "pr-123-smart-product-onboarding"],
+    ],
+)
+def test_prefixed_run_never_touches_the_default_parameters(monkeypatch, tmp_path, argv):
+    ssm, clients = _run_main(monkeypatch, tmp_path, argv)
+
+    assert ssm.names and all(name.startswith(BRANCH_PREFIX) for name in ssm.names)
+    assert ssm.values[DEMO_CONFIG] == "{}"
+    config = cc.json.loads(ssm.values[f"{BRANCH_PREFIX}CategorizationConfig"])
+    assert config["bucket"] == "branch-bucket"
+    assert clients["iam"].create_policy_version.call_args.kwargs["PolicyArn"] == "branch-policy"
+
+
+def test_default_run_uses_the_default_parameters(monkeypatch, tmp_path):
+    ssm, _ = _run_main(monkeypatch, tmp_path, [])
+
+    assert DEMO_CONFIG in ssm.names
+    assert not any(name.startswith(BRANCH_PREFIX) for name in ssm.names)
+
+
+@pytest.mark.parametrize("status", [None, "CREATING"])
+def test_require_existing_table_fails_without_an_active_table(monkeypatch, tmp_path, status):
+    steps = []
+    with pytest.raises(SystemExit) as exc:
+        _run_main(
+            monkeypatch, tmp_path, ["--ssm-prefix", BRANCH_PREFIX, "--require-existing-table"], status, steps=steps
+        )
+
+    assert exc.value.code == 1
+    assert steps == []  # fails before processing the category tree
+    cc.VectorEmbeddingsProcessor._import_vectors.assert_not_called()
+
+
+def test_missing_table_is_never_imported_with_require_existing_table():
+    processor = _processor(None)
+    processor.require_existing_table = True
+    processor._import_vectors = MagicMock()
+
+    with pytest.raises(cc.ConfigurationError, match="--require-existing-table never creates it"):
+        processor.process_embeddings()
+    processor._import_vectors.assert_not_called()
+
+
+def test_require_existing_table_reuses_an_active_table(monkeypatch, tmp_path):
+    ssm, _ = _run_main(monkeypatch, tmp_path, ["--ssm-prefix", BRANCH_PREFIX, "--require-existing-table"])
+
+    assert f"{BRANCH_PREFIX}CategorizationConfig" in ssm.values
+    cc.VectorEmbeddingsProcessor._import_vectors.assert_not_called()
+
+
+def _failing_iam():
+    iam = MagicMock()
+    iam.create_policy_version.side_effect = Exception("AccessDenied")
+    return iam
+
+
+def test_strict_run_fails_when_the_iam_policy_cannot_be_updated(monkeypatch, tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        _run_main(monkeypatch, tmp_path, ["--ssm-prefix", BRANCH_PREFIX, "--strict"], iam=_failing_iam())
+
+    assert exc.value.code == 1
+
+
+def test_strict_run_writes_no_configuration_when_the_iam_update_fails(monkeypatch, tmp_path):
+    captured = {}
+    real = FakeSsm.put_parameter
+    monkeypatch.setattr(FakeSsm, "put_parameter", lambda self, **k: captured.update(k) or real(self, **k))
+    with pytest.raises(SystemExit):
+        _run_main(monkeypatch, tmp_path, ["--ssm-prefix", BRANCH_PREFIX, "--strict"], iam=_failing_iam())
+
+    assert captured == {}
+
+
+def test_iam_failure_is_a_warning_without_strict(monkeypatch, tmp_path):
+    ssm, _ = _run_main(monkeypatch, tmp_path, ["--ssm-prefix", BRANCH_PREFIX], iam=_failing_iam())
+
+    assert f"{BRANCH_PREFIX}CategorizationConfig" in ssm.values
+
+
+def test_gpc_file_is_downloaded_from_s3(monkeypatch, tmp_path):
+    s3 = MagicMock()
+    monkeypatch.setattr(cc.boto3, "client", lambda *a, **k: s3)
+
+    path = cc.download_gpc_file("s3://shared-bucket/category-trees/gpc/GPC.json", tmp_path)
+
+    assert path == tmp_path / "GPC.json"
+    s3.download_file.assert_called_once_with("shared-bucket", "category-trees/gpc/GPC.json", str(path))
+
+
+@pytest.mark.parametrize("uri", ["https://bucket/key.json", "s3://bucket", "s3://bucket/dir/", "s3:///key.json"])
+def test_bad_gpc_s3_uri_raises(tmp_path, uri):
+    with pytest.raises(cc.ConfigurationError, match="s3://bucket/key.json"):
+        cc.download_gpc_file(uri, tmp_path)
+
+
+@pytest.mark.parametrize("prefix", ["ProductCategorization/", "/", ""])
+def test_bad_ssm_prefix_raises(prefix):
+    with pytest.raises(cc.ConfigurationError, match="absolute path"):
+        cc.normalize_ssm_prefix(prefix)
