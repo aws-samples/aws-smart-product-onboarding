@@ -62,6 +62,7 @@ test("Bucket name is published in SSM and tagged long-lived", () => {
     Tags: Match.arrayWith([
       { Key: "owner", Value: "aws-latam-pace" },
       { Key: "pace:lifecycle", Value: "long-lived" },
+      { Key: "pace:review-date", Value: "2027-06-30" },
     ]),
   });
 });

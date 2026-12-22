@@ -53,7 +53,7 @@ export class SharedDataStack extends Stack {
       {
         id: "AwsSolutions-S1",
         reason:
-          "The bucket holds public reference data (category trees) that is re-uploadable. Server access logs add a second bucket for no benefit.",
+          "The bucket holds category trees that can be re-downloaded from GS1; no customer data. Server access logs add a second bucket for no benefit.",
       },
     ]);
 
@@ -73,5 +73,6 @@ export class SharedDataStack extends Stack {
     Tags.of(this).add("owner", "aws-latam-pace");
     Tags.of(this).add("purpose", "smart-product-onboarding-shared-data");
     Tags.of(this).add("pace:lifecycle", "long-lived");
+    Tags.of(this).add("pace:review-date", "2027-06-30");
   }
 }
