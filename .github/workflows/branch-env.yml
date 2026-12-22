@@ -8,8 +8,10 @@
 #     branch-env-command.yml (`/deploy-env <sha>`). An author without write permission, or a fork, gets
 #     environment branch-env-approval, which waits for a required reviewer.
 #
-# Pull request code runs only in the `build` job, which holds no AWS credentials and restores no cache.
-# The `deploy` job checks out main only and receives the PR as a cloud assembly artifact.
+# No job here checks out or builds pull request code. PR Build (a pull_request workflow, with no
+# credentials and a PR-scoped cache) synthesizes the pr-<n> assembly and uploads it as the
+# branch-env-cdk-out artifact. The deploy job checks out main only, downloads that artifact from the
+# PR Build run of the pinned head SHA, and checks it with check-assembly.py before assuming the role.
 name: Branch environment
 
 on:
@@ -45,6 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -54,6 +57,7 @@ jobs:
       environment: ${{ steps.gate.outputs.environment }}
       env-name: ${{ steps.decide.outputs.env-name }}
       stack: ${{ steps.decide.outputs.stack }}
+      build-run: ${{ steps.decide.outputs.build-run }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -104,59 +108,32 @@ jobs:
           TRUSTED: ${{ steps.gate.outputs.trusted }}
           REASON: ${{ steps.gate.outputs.reason }}
           PR: ${{ steps.gate.outputs.pr }}
+          SHA: ${{ steps.gate.outputs.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           deploy=false
           if [ "$OK" = true ] && { [ "$TRUSTED" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; }; then
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              # the newest successful PR Build run of exactly this head
+              RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-build.yml/runs?head_sha=$SHA&event=pull_request&status=success&per_page=1" \
+                --jq '.workflow_runs[0].id // empty')
+              [ -n "$RUN_ID" ] || { echo "::error::No successful PR Build run for $SHA; wait for it or re-run it."; exit 1; }
+            fi
+            [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::bad PR Build run id"; exit 1; }
             deploy=true
-            echo "env-name=$(.github/scripts/env-name.sh pr "$PR")" >> "$GITHUB_OUTPUT"
-            echo "stack=$(.github/scripts/env-name.sh stack pr "$PR")" >> "$GITHUB_OUTPUT"
+            {
+              echo "build-run=$RUN_ID"
+              echo "env-name=$(.github/scripts/env-name.sh pr "$PR")"
+              echo "stack=$(.github/scripts/env-name.sh stack pr "$PR")"
+            } >> "$GITHUB_OUTPUT"
           elif [ "$OK" = true ]; then
             echo "::notice::No automatic branch environment: $REASON. A maintainer can comment /deploy-env <full head sha>."
           fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
-  build:
+  deploy:
     needs: authorize
     if: needs.authorize.outputs.deploy == 'true'
-    runs-on: ubuntu-24.04-arm # the Lambda images are arm64
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - name: Check out the build steps from main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: trusted
-          persist-credentials: false
-          sparse-checkout: .github/actions
-      - name: Check out the pull request head (no credentials in this job)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.authorize.outputs.head-sha }}
-          path: src
-          persist-credentials: false
-      - name: Synthesize
-        id: synth
-        uses: ./trusted/.github/actions/synth
-        with:
-          source: src
-          branch: ${{ needs.authorize.outputs.env-name }}
-          owner: ${{ vars.OWNER_TAG }}
-          purpose: ${{ vars.PURPOSE_TAG }}
-          review-date: ${{ vars.REVIEW_DATE_TAG }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cdk-out
-          # The staged Docker contexts carry the uv workspace's .venv (about 450 MB each); no Dockerfile copies it.
-          path: |
-            ${{ steps.synth.outputs.assembly }}
-            !${{ steps.synth.outputs.assembly }}/**/.venv/**
-          include-hidden-files: true
-          retention-days: 3
-          if-no-files-found: error
-
-  deploy:
-    needs: [authorize, build]
     runs-on: ubuntu-24.04-arm # cdk-assets builds the arm64 Lambda images here
     timeout-minutes: 90
     environment: ${{ needs.authorize.outputs.environment }}
@@ -164,6 +141,7 @@ jobs:
       group: branch-env-pr-${{ needs.authorize.outputs.pr }}
       cancel-in-progress: false # an interrupted cdk deploy leaves the stack in UPDATE_ROLLBACK
     permissions:
+      actions: read
       contents: read
       id-token: write
       pull-requests: read
@@ -191,8 +169,10 @@ jobs:
       - if: steps.fresh.outputs.ok == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cdk-out
+          name: branch-env-cdk-out
           path: ${{ runner.temp }}/cdk.out
+          run-id: ${{ needs.authorize.outputs.build-run }}
+          github-token: ${{ github.token }}
 
       - name: Deploy, configure and test
         id: env
@@ -206,6 +186,9 @@ jobs:
           role-arn: ${{ secrets.BRANCH_ENV_ROLE_ARN }}
           region: ${{ vars.AWS_REGION || 'us-east-1' }}
           gpc-key: ${{ vars.GPC_S3_KEY || 'category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json' }}
+          owner: ${{ vars.OWNER_TAG }}
+          purpose: ${{ vars.PURPOSE_TAG }}
+          review-date: ${{ vars.REVIEW_DATE_TAG }}
 
       - name: Summary
         if: steps.fresh.outputs.ok == 'true'

@@ -1,26 +1,13 @@
-# Synthesizes the application stack into a cloud assembly. Used by jobs that hold NO AWS credentials and
-# may build pull request code: install, bundling and synth run here, and the deploy job only receives
-# the resulting cdk.out. No dependency cache is restored or saved, so PR code cannot poison a cache that
-# a credentialed job on the default branch would later restore.
-name: Synthesize the application stack
-description: pnpm install and cdk synth for one environment, without AWS credentials.
+# Synthesizes the demo stack into a cloud assembly in a job without AWS credentials; the deploy job only
+# receives the resulting cdk.out. (Branch environments are synthesized by PR Build instead.) No dependency
+# cache is restored or saved. The owner, purpose and review-date tags are added at deploy time.
+name: Synthesize the demo stack
+description: pnpm install and cdk synth of the demo stack, without AWS credentials.
 
 inputs:
   source:
     description: Directory holding the checkout to synthesize.
     required: true
-  branch:
-    description: BRANCH value (pr-<n>); empty for the demo stack.
-    default: ""
-  owner:
-    description: owner tag (context value owner); empty adds no tag.
-    default: ""
-  purpose:
-    description: purpose tag (context value purpose); empty adds no tag.
-    default: ""
-  review-date:
-    description: pace:review-date tag (context value reviewDate); empty adds no tag.
-    default: ""
   shared-table:
     description: Shared word embeddings table the stack grants read access to (context sharedWordEmbeddingsTable).
     default: SmartProductOnboarding-english_vectors
@@ -54,30 +41,18 @@ runs:
       shell: bash
       working-directory: ${{ inputs.source }}/packages/infra
       env:
-        OWNER: ${{ inputs.owner }}
-        PURPOSE: ${{ inputs.purpose }}
-        REVIEW_DATE: ${{ inputs.review-date }}
         SHARED_TABLE: ${{ inputs.shared-table }}
       run: |
-        ctx=$(jq -n --arg owner "$OWNER" --arg purpose "$PURPOSE" --arg reviewDate "$REVIEW_DATE" \
-          --arg sharedWordEmbeddingsTable "$SHARED_TABLE" \
-          '$ARGS.named | with_entries(select(.value != ""))')
-        if [ -f cdk.context.json ]; then
-          jq --argjson ctx "$ctx" '. * $ctx' cdk.context.json > "$RUNNER_TEMP/cdk.context.json"
-        else
-          echo "$ctx" > "$RUNNER_TEMP/cdk.context.json"
-        fi
-        mv "$RUNNER_TEMP/cdk.context.json" cdk.context.json
-        jq -c 'keys' cdk.context.json
+        jq --arg t "$SHARED_TABLE" '. + {sharedWordEmbeddingsTable: $t}' cdk.context.json > "$RUNNER_TEMP/ctx.json"
+        mv "$RUNNER_TEMP/ctx.json" cdk.context.json
 
     - name: Synthesize
       id: synth
       shell: bash
       working-directory: ${{ inputs.source }}
       env:
-        BRANCH: ${{ inputs.branch }}
         CDK_DEFAULT_REGION: us-east-1
       run: |
-        [ -n "$BRANCH" ] || unset BRANCH
+        unset BRANCH # the demo stack has no branch prefix
         pnpm exec nx run @aws-samples/smart-product-onboarding-infra:synth --output-style=stream
         echo "assembly=$PWD/packages/infra/cdk.out" >> "$GITHUB_OUTPUT"

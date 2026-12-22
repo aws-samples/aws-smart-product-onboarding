@@ -28,6 +28,15 @@ inputs:
   gpc-key:
     description: Key of the GPC category tree in the shared-data bucket.
     required: true
+  owner:
+    description: owner tag; empty adds none.
+    default: ""
+  purpose:
+    description: purpose tag; empty adds none.
+    default: ""
+  review-date:
+    description: pace:review-date tag; empty adds none.
+    default: ""
   model-tests:
     description: "true runs the e2e tests that call Amazon Bedrock."
     default: "true"
@@ -85,8 +94,8 @@ runs:
         PR: ${{ inputs.pr }}
       run: python3 .github/scripts/capacity.py --pr "$PR"
 
-    # The tags are set here, from the default branch, as well as by the app, so the reaper and the
-    # account cleanup can find the environment even if a pull request removed the app's own tags.
+    # The tags are set here, from the default branch, so the reaper and the account cleanup can find the
+    # environment even if a pull request removed the app's own tags. Owner tags come from repo variables.
     - name: Deploy
       id: deploy
       shell: bash
@@ -96,9 +105,15 @@ runs:
         STACK: ${{ inputs.stack }}
         ENV_NAME: ${{ inputs.env-name }}
         PR: ${{ inputs.pr }}
+        OWNER: ${{ inputs.owner }}
+        PURPOSE: ${{ inputs.purpose }}
+        REVIEW_DATE: ${{ inputs.review-date }}
       run: |
         tags=(--tags "spo:env=$ENV_NAME")
         if [ -n "$PR" ]; then tags+=(--tags "spo:pr=$PR" --tags "pace:lifecycle=ephemeral"); fi
+        if [ -n "$OWNER" ]; then tags+=(--tags "owner=$OWNER"); fi
+        if [ -n "$PURPOSE" ]; then tags+=(--tags "purpose=$PURPOSE"); fi
+        if [ -n "$REVIEW_DATE" ]; then tags+=(--tags "pace:review-date=$REVIEW_DATE"); fi
         pnpm exec cdk deploy --app "$ASSEMBLY" "$STACK" "${tags[@]}" \
           --require-approval never --progress events --outputs-file "$RUNNER_TEMP/outputs.json"
         echo "api-url=$(jq -r --arg s "$STACK" '.[$s].ApiUrl' "$RUNNER_TEMP/outputs.json")" >> "$GITHUB_OUTPUT"

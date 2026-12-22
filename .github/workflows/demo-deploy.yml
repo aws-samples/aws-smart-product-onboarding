@@ -33,9 +33,6 @@ jobs:
         uses: ./.github/actions/synth
         with:
           source: .
-          owner: ${{ vars.OWNER_TAG }}
-          purpose: ${{ vars.PURPOSE_TAG }}
-          review-date: ${{ vars.REVIEW_DATE_TAG }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cdk-out
@@ -76,6 +73,9 @@ jobs:
           role-arn: ${{ secrets.DEMO_ROLE_ARN }}
           region: ${{ vars.AWS_REGION || 'us-east-1' }}
           gpc-key: ${{ vars.GPC_S3_KEY || 'category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json' }}
+          owner: ${{ vars.OWNER_TAG }}
+          purpose: ${{ vars.PURPOSE_TAG }}
+          review-date: ${{ vars.REVIEW_DATE_TAG }}
       - name: Summary
         env:
           API_URL: ${{ steps.env.outputs.api-url }}
