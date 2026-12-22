@@ -13,3 +13,12 @@ pnpm exec nx run @aws-samples/smart-product-onboarding-infra:deploy  # deploy to
 
 When the `BRANCH` environment variable is set to a branch other than the default branch (`mainline`, or the
 `defaultBranchName` context value), the stack name and SSM parameter paths get a prefix based on the branch name.
+`cdk.json` sets `defaultBranchName` to `main`, so `BRANCH=main` (or unset) deploys the unprefixed demo stack. CI uses
+`BRANCH=pr-<number>` for per-PR environments. In branch mode the buckets are emptied on destroy (`autoDeleteObjects`)
+and the API access log group is deleted with the stack, so `cdk destroy` leaves nothing behind. The app is tagged
+`owner`, `purpose` and `pace:review-date` (override with the `reviewDate` context value), plus `spo:env=demo|pr-<n>`,
+`spo:pr=<n>` and `pace:lifecycle=ephemeral` for branch environments.
+
+Set the context value `sharedWordEmbeddingsTable` (for example `SmartProductOnboarding-english_vectors`) to grant the
+functions read access to that shared table from the stack itself. Unset, the notebook edits the policy as before.
+CI reads `ApiUrl`, `ConfigurationBucket`, `UserPool`, `UserPoolClient` and `SSMParameterPrefix` from the stack outputs.

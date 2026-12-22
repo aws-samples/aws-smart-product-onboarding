@@ -120,6 +120,34 @@ export class ApplicationStack extends Stack {
       },
     );
 
+    // Optional shared table (created once by the notebook). Granting it here keeps the policy
+    // correct after every deploy, without the notebook's out-of-band policy edit.
+    const sharedWordEmbeddingsTable = this.node.tryGetContext(
+      "sharedWordEmbeddingsTable",
+    );
+    if (sharedWordEmbeddingsTable) {
+      wordEmbeddingsPolicy.addStatements(
+        new iam.PolicyStatement({
+          effect: iam.Effect.ALLOW,
+          sid: "SharedWordEmbeddingsTable",
+          actions: [
+            "dynamodb:GetItem",
+            "dynamodb:BatchGetItem",
+            "dynamodb:Scan",
+            "dynamodb:Query",
+            "dynamodb:ConditionCheckItem",
+          ],
+          resources: [
+            this.formatArn({
+              service: "dynamodb",
+              resource: "table",
+              resourceName: sharedWordEmbeddingsTable,
+            }),
+          ],
+        }),
+      );
+    }
+
     NagSuppressions.addResourceSuppressions(
       wordEmbeddingsPolicy,
       [
@@ -321,6 +349,9 @@ export class ApplicationStack extends Stack {
     });
     new CfnOutput(this, "SSMParameterPrefix", {
       value: ssmParameterPrefix,
+    });
+    new CfnOutput(this, "ApiUrl", {
+      value: api.api.api.urlForPath(),
     });
     new CfnOutput(this, "WebsiteUrl", {
       value: website.websiteUrl,

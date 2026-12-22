@@ -1,6 +1,7 @@
 {
   "app": "npx ts-node -P tsconfig.json --prefer-ts-exts src/main.ts",
   "context": {
+    "defaultBranchName": "main",
     "wordVectorsUrl": "https://dl.fbaipublicfiles.com/fasttext/vectors-english/crawl-300d-2M.vec.zip"
   },
   "output": "cdk.out",

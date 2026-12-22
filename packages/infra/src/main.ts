@@ -5,7 +5,7 @@
 
 import { App, Aspects } from "aws-cdk-lib";
 import { AwsSolutionsChecks } from "cdk-nag";
-import { getBranchPrefix } from "./branch-prefix";
+import { applyEnvTags, getBranchPrefix } from "./branch-prefix";
 import { ApplicationStack } from "./stacks/application-stack";
 
 const app = new App();
@@ -22,5 +22,7 @@ new ApplicationStack(app, branchPrefix + "smart-product-onboarding", {
   description:
     "The Smart Product Onboarding accelerator demonstrates an innovative approach to enhancing the product onboarding process for e-commerce platforms. (uksb-4egfcqqzhk)",
 });
+
+applyEnvTags(app, branchPrefix);
 
 app.synth();
