@@ -129,8 +129,11 @@ aws s3 cp GPC_as_of_May_2026_v20260520_GB.json \
    `branch-env-auto` and `branch-env-approval`. Give each a deployment branch
    policy that allows only `main`. Add required reviewers on
    `branch-env-approval`.
-3. Set repository variables `DEMO_ROLE_ARN` and `BRANCH_ENV_ROLE_ARN` to the
-   outputs, and `AWS_REGION=us-east-1`.
+3. Store the role ARNs as environment secrets, not variables. Actions logs
+   print variables, and the ARNs contain the account ID. Set `DEMO_ROLE_ARN`
+   in the `demo` environment, and `BRANCH_ENV_ROLE_ARN` in both
+   `branch-env-auto` and `branch-env-approval`. `AWS_REGION=us-east-1` can be a
+   repository variable.
 
 ## Check the trust policies
 

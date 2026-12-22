@@ -110,11 +110,12 @@ export class CiIdentityStack extends Stack {
     });
     new CfnOutput(this, "DemoDeployRoleArn", {
       value: demoRole.roleArn,
-      description: "Set as the DEMO_ROLE_ARN GitHub variable",
+      description: "Store as the DEMO_ROLE_ARN secret of the demo environment",
     });
     new CfnOutput(this, "BranchEnvDeployRoleArn", {
       value: branchRole.roleArn,
-      description: "Set as the BRANCH_ENV_ROLE_ARN GitHub variable",
+      description:
+        "Store as the BRANCH_ENV_ROLE_ARN secret of both branch environments",
     });
 
     new CfnOutput(this, "SharedDataBucketName", {
