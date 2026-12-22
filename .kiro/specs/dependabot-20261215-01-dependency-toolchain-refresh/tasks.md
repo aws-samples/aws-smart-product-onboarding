@@ -305,22 +305,27 @@ count.
 > The developer reviews and merges the PR. The tasks below run when the build chat is resumed
 > after the merge.
 
-- [ ] 6.1 Confirm the merge with `gh pr view <n> --json state,mergedAt`.
+- [x] 6.1 Confirm the merge with `gh pr view <n> --json state,mergedAt`.
   _Requirements: 12.2_
-- [ ] 6.2 Read `gh api 'repos/aws-samples/aws-smart-product-onboarding/dependabot/alerts?state=open'`
+  Evidence 2026-12-22: `gh pr view 163` reads state MERGED, mergedAt 2026-12-16T19:26:46Z, merge commit 12293be.
+- [x] 6.2 Read `gh api 'repos/aws-samples/aws-smart-product-onboarding/dependabot/alerts?state=open'`
   live, repeating every 10 minutes for up to an hour while alerts remain.
   _Requirements: 12.2, NFR-1_
-- [ ] 6.3 Run `pnpm audit` on a clean worktree of `origin/main` and confirm it matches the PR's
+  Evidence 2026-12-22 16:23Z: the open-alerts read returned 0 alerts, so no repeat was needed; #601, #602, #603 and #605 read `fixed` at 2026-12-16T19:27Z and #604 returns HTTP 410 "withdrawn".
+- [x] 6.3 Run `pnpm audit` on a clean worktree of `origin/main` and confirm it matches the PR's
   result.
   _Requirements: NFR-2_
-- [ ] 6.4 If #604 is the only open alert and task 4.4 fell back, dismiss it with
+  Evidence 2026-12-22: `pnpm audit` at main 12293be exited 1 (semver GHSA-rfgr-cjwv-66j6, moderate). After the close PR's semver override (commit 21b8d9f) it exits 0 with "No known vulnerabilities found", matching PR #163's result.
+- [x] 6.4 If #604 is the only open alert and task 4.4 fell back, dismiss it with
   `gh api -X PATCH repos/aws-samples/aws-smart-product-onboarding/dependabot/alerts/604 -f state=dismissed -f dismissed_reason=tolerable_risk -f dismissed_comment="..."`
   giving the written reason (development only; needs an absolute `ignore` pattern and braces in the
   root path), then read the alerts again. Otherwise skip.
   _Requirements: 6.4, 12.2_
-- [ ] 6.5 Checkpoint: zero open alerts on main. If any other alert is open, record it under
+  Evidence: skipped. Task 4.4 was skipped (`pnpm why glob` empty, see Findings), so the fallback never ran; #604 now returns HTTP 410 "withdrawn". Nothing was dismissed.
+- [x] 6.5 Checkpoint: zero open alerts on main. If any other alert is open, record it under
   Findings and do not mark the unit done.
   _Requirements: 12.2, 12.3, NFR-1_
+  Evidence 2026-12-22: Dependabot shows 0 open alerts on main (16:23Z read), and `pnpm audit` exits 0 after commit 21b8d9f. The per-commit gate on 21b8d9f passed: frozen install, audit, build (second run), `pnpm test` on 7 projects, `pnpm lint` on 3 projects, `git diff --exit-code`.
 
 ## Findings
 
@@ -360,4 +365,15 @@ count.
   `api/handlers/dist/lambda` assets and all CDK suites failed. The test target now depends on
   `amzn-smart-product-onboarding-api-python-handlers:build`; the clean CI-fix gate and PR #163's
   `pr-build` passed.
-
+- Close 2026-12-22 audit: `pnpm audit` on clean main 12293be reports GHSA-rfgr-cjwv-66j6
+  (CVE-2026-137201, moderate, semver ReDoS in range parsing; vulnerable `>=7.0.0 <7.8.6`, also
+  `<5.7.3` and `>=6.0.0 <6.3.2`). The advisory was published 2026-12-15T21:16Z, before the merge, and
+  the PR's audit did not report it. The lockfile holds semver 7.7.4 and 7.8.5 (vulnerable) plus 6.3.2 and
+  7.8.6 (patched); audit paths run through the website's dev dependency
+  `vite-plugin-dts > @microsoft/api-extractor` (29 paths). Dependabot raised no alert for it: the
+  open-alerts read returned 0. This held the unit open until the semver fix below.
+- Close semver fix: GHSA-rfgr-cjwv-66j6 was published 2026-12-15 21:16Z, after the PR's audit,
+  and was fixed in this close PR by the override `"semver@>=7.0.0 <7.8.6": ">=7.8.6"` in
+  `pnpm-workspace.yaml`. The lockfile change is limited to semver: 7.7.4 and 7.8.5 now resolve
+  to 7.8.6. In the gate tree, the first cold `pnpm build` hit the infra CDK 120s timeout
+  (`api.test.ts` hook and `identity-and-branch.test.ts`) as in step 4, and a rerun passed.
