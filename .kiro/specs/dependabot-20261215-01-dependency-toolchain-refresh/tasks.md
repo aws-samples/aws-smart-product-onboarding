@@ -312,20 +312,20 @@ count.
   live, repeating every 10 minutes for up to an hour while alerts remain.
   _Requirements: 12.2, NFR-1_
   Evidence 2026-12-22 16:23Z: the open-alerts read returned 0 alerts, so no repeat was needed; #601, #602, #603 and #605 read `fixed` at 2026-12-16T19:27Z and #604 returns HTTP 410 "withdrawn".
-- [ ] 6.3 Run `pnpm audit` on a clean worktree of `origin/main` and confirm it matches the PR's
+- [x] 6.3 Run `pnpm audit` on a clean worktree of `origin/main` and confirm it matches the PR's
   result.
   _Requirements: NFR-2_
-  Not ticked 2026-12-22: `pnpm audit` on a clean worktree at 12293be exits 1 with 1 moderate advisory (semver GHSA-rfgr-cjwv-66j6), while PR #163 recorded "No known vulnerabilities found". See Findings.
+  Evidence 2026-12-22: `pnpm audit` at main 12293be exited 1 (semver GHSA-rfgr-cjwv-66j6, moderate). After the close PR's semver override (commit 21b8d9f) it exits 0 with "No known vulnerabilities found", matching PR #163's result.
 - [x] 6.4 If #604 is the only open alert and task 4.4 fell back, dismiss it with
   `gh api -X PATCH repos/aws-samples/aws-smart-product-onboarding/dependabot/alerts/604 -f state=dismissed -f dismissed_reason=tolerable_risk -f dismissed_comment="..."`
   giving the written reason (development only; needs an absolute `ignore` pattern and braces in the
   root path), then read the alerts again. Otherwise skip.
   _Requirements: 6.4, 12.2_
   Evidence: skipped. Task 4.4 was skipped (`pnpm why glob` empty, see Findings), so the fallback never ran; #604 now returns HTTP 410 "withdrawn". Nothing was dismissed.
-- [ ] 6.5 Checkpoint: zero open alerts on main. If any other alert is open, record it under
+- [x] 6.5 Checkpoint: zero open alerts on main. If any other alert is open, record it under
   Findings and do not mark the unit done.
   _Requirements: 12.2, 12.3, NFR-1_
-  Not ticked 2026-12-22: Dependabot shows 0 open alerts on main, but the unit is held open because 6.3 failed (pnpm audit reports semver GHSA-rfgr-cjwv-66j6). See Findings.
+  Evidence 2026-12-22: Dependabot shows 0 open alerts on main (16:23Z read), and `pnpm audit` exits 0 after commit 21b8d9f. The per-commit gate on 21b8d9f passed: frozen install, audit, build (second run), `pnpm test` on 7 projects, `pnpm lint` on 3 projects, `git diff --exit-code`.
 
 ## Findings
 
@@ -371,4 +371,9 @@ count.
   the PR's audit did not report it. The lockfile holds semver 7.7.4 and 7.8.5 (vulnerable) plus 6.3.2 and
   7.8.6 (patched); audit paths run through the website's dev dependency
   `vite-plugin-dts > @microsoft/api-extractor` (29 paths). Dependabot raised no alert for it: the
-  open-alerts read returned 0. The unit is not marked done.
+  open-alerts read returned 0. This held the unit open until the semver fix below.
+- Close semver fix: GHSA-rfgr-cjwv-66j6 was published 2026-12-15 21:16Z, after the PR's audit,
+  and was fixed in this close PR by the override `"semver@>=7.0.0 <7.8.6": ">=7.8.6"` in
+  `pnpm-workspace.yaml`. The lockfile change is limited to semver: 7.7.4 and 7.8.5 now resolve
+  to 7.8.6. In the gate tree, the first cold `pnpm build` hit the infra CDK 120s timeout
+  (`api.test.ts` hook and `identity-and-branch.test.ts`) as in step 4, and a rerun passed.

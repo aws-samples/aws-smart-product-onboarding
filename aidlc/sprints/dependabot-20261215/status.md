@@ -6,10 +6,10 @@
 |-------|-------|
 | Intent | Address dependabot findings |
 | Complexity | Lightweight |
-| Current Phase | HANDOFF |
+| Current Phase | CLOSED |
 | Started | 2026-12-15 |
-| Last Updated | 2026-12-15 |
-| Closed | |
+| Last Updated | 2026-12-22 |
+| Closed | 2026-12-22 |
 
 ## Progress
 
@@ -56,6 +56,6 @@
 
 | # | Unit | File | Dependencies | Status |
 |---|------|------|-------------|--------|
-| 01 | Dependency toolchain refresh | `units/01-dependency-toolchain-refresh.md` | None | ⬜ Not started |
+| 01 | Dependency toolchain refresh | `units/01-dependency-toolchain-refresh.md` | None | ✅ Done |
 
 Plan: `plan.md` generated 2026-12-15.
