@@ -14,6 +14,7 @@ import urllib.error
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+import capacity  # noqa: E402
 import gate  # noqa: E402
 import reap  # noqa: E402
 
@@ -167,7 +168,7 @@ class FakeAws:
         return [c for c in self.calls if c[:2] != ("cloudformation", "describe-stacks")]
 
 
-class ReapTests(unittest.TestCase):
+class ReapBase:
     def go(self, stacks, open_prs, argv=(), mod=reap, env=None, **kw):
         aws, logs = FakeAws(stacks, **kw), []
         old = {k: os.environ.pop(k, None) for k in ("REAP_ARMED", "REAP_MAX")}
@@ -181,6 +182,9 @@ class ReapTests(unittest.TestCase):
                     os.environ[k] = old[k]
         return rc, aws, "\n".join(logs)
 
+
+
+class ReapTests(ReapBase, unittest.TestCase):
     def test_plan_only_by_default_deletes_nothing(self):
         rc, aws, log = self.go([pr_stack(1)], open_prs=[])
         self.assertEqual(rc, 0)
@@ -276,6 +280,47 @@ class ReapTests(unittest.TestCase):
         # deleting the parameter before the stack finished would orphan an env that still reads it
         broke(('aws("cloudformation", "wait", "stack-delete-complete", "--stack-name", name)', "pass"),
               [pr_stack(1)], [], check=lambda a: not any(c[1] == "wait" for c in a.mutating))
+
+
+class SinglePrAndCapacityTests(ReapBase, unittest.TestCase):
+    def test_pr_flag_reaps_only_that_closed_pr(self):
+        rc, aws, _ = self.go([DEMO, pr_stack(1), pr_stack(2)], open_prs=[], argv=["--armed", "--pr", "2"])
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[3] for c in aws.mutating if c[1] == "delete-stack"], ["pr-2-smart-product-onboarding"])
+
+    def test_pr_flag_is_plan_only_unless_armed_and_keeps_open_pr(self):
+        _, aws, _ = self.go([pr_stack(2)], open_prs=[], argv=["--pr", "2"])
+        self.assertEqual(aws.mutating, [])
+        _, aws, _ = self.go([pr_stack(2)], open_prs=[2], argv=["--armed", "--pr", "2"])
+        self.assertEqual(aws.mutating, [])
+
+    def test_pr_flag_keeps_tag_guard_and_unknown_pr(self):
+        rc, aws, _ = self.go([stack("pr-3-smart-product-onboarding", env="pr-3", pr="4")], [], argv=["--armed", "--pr", "3"])
+        self.assertEqual((rc, aws.mutating), (1, []))
+        rc, aws, log = self.go([DEMO], [], argv=["--armed", "--pr", "7"])
+        self.assertEqual((rc, aws.mutating), (0, []))
+
+    def test_pr_flag_mutation(self):
+        m = mutant("reap.py", 'if s["StackName"] == f"pr-{args.pr}-smart-product-onboarding"]', "if True]")
+        _, aws, _ = self.go([pr_stack(1), pr_stack(2)], [], argv=["--armed", "--pr", "2"], mod=m)
+        self.assertEqual(len([c for c in aws.mutating if c[1] == "delete-stack"]), 2)
+
+    def test_capacity(self):
+        full = [pr_stack(n) for n in range(1, 21)]
+        self.assertEqual(capacity.check(full + [DEMO], 99)["allowed"], "false")
+        self.assertEqual(capacity.check(full + [DEMO], 5)["allowed"], "true")  # update of an existing env
+        self.assertEqual(capacity.check(full[:19] + [DEMO, SHARED], 99), {"count": "19", "exists": "false", "allowed": "true", "max": "20"})
+        self.assertEqual(capacity.main(["--pr", "99"], aws=FakeAws(full)), 1)
+        self.assertEqual(capacity.main(["--pr", "99"], aws=FakeAws(full[:19])), 0)
+
+    def test_capacity_mutations(self):
+        full = [pr_stack(n) for n in range(1, 21)]
+        m = mutant("capacity.py", "allowed = exists or len(envs) < max_envs", "allowed = True")
+        self.assertEqual(m.check(full, 99)["allowed"], "true")
+        m = mutant("capacity.py", "allowed = exists or len(envs) < max_envs", "allowed = len(envs) < max_envs")
+        self.assertEqual(m.check(full, 5)["allowed"], "false")
+        m = mutant("capacity.py", "reap.STACK_RE.match(s[\"StackName\"]) and ", "")
+        self.assertEqual(m.check(full[:19] + [DEMO], 99)["allowed"], "false")  # mis-tagged demo would eat a slot
 
 
 if __name__ == "__main__":

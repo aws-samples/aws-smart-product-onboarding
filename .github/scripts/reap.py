@@ -13,7 +13,9 @@ Safety model, ported from the FdA reap-orphan-envs.sh:
   - the SSM parameter <SsmPrefix>CategorizationConfig is deleted only after its stack is gone, and only
     when the SsmPrefix stack output names this environment (pr-<n> as a whole path token).
 
-usage: reap.py [--armed | --plan-only] [--ttl-days N] [--repo OWNER/NAME]
+usage: reap.py [--armed | --plan-only] [--ttl-days N] [--repo OWNER/NAME] [--pr N]
+       --pr N considers only stack pr-N-smart-product-onboarding (teardown after PR close), with the same
+       guards; it still refuses when PR N is open.
        reads GH_TOKEN and AWS credentials from the environment (aws CLI), GITHUB_REPOSITORY as default repo.
 exit:  0 ok; 1 guard refusal or a failed deletion; 2 usage
 """
@@ -133,6 +135,7 @@ def main(argv=None, aws=run_aws, prs=open_pr_numbers, now=None, log=print) -> in
     ap.add_argument("--armed", action="store_true")
     ap.add_argument("--plan-only", action="store_true")
     ap.add_argument("--ttl-days", type=int, default=DEFAULT_TTL_DAYS)
+    ap.add_argument("--pr", type=int, help="only reap the environment of this PR")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     args = ap.parse_args(argv)
     if not args.repo:
@@ -140,7 +143,16 @@ def main(argv=None, aws=run_aws, prs=open_pr_numbers, now=None, log=print) -> in
         return 2
     armed = (args.armed or os.environ.get("REAP_ARMED") == "1") and not args.plan_only
     limit = int(os.environ.get("REAP_MAX", DEFAULT_MAX))
-    reap, refused, kept = plan(list_stacks(aws), prs(args.repo), now or dt.datetime.now(dt.timezone.utc), args.ttl_days)
+    stacks = list_stacks(aws)
+    if args.pr is not None:
+        if args.pr < 1:
+            print("reap: --pr must be a positive integer", file=sys.stderr)
+            return 2
+        stacks = [s for s in stacks if s["StackName"] == f"pr-{args.pr}-smart-product-onboarding"]
+        if not stacks:
+            log(f"reap: no stack for PR {args.pr}; nothing to do")
+            return 0
+    reap, refused, kept = plan(stacks, prs(args.repo), now or dt.datetime.now(dt.timezone.utc), args.ttl_days)
     for name, why in kept:
         log(f"reap: keep {name}: {why}")
     for name, why in refused:
