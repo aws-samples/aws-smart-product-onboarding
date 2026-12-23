@@ -109,8 +109,8 @@ describe("branch environment pr-999999", () => {
     const byKey = Object.fromEntries(tags.map((t) => [t.Key, t.Value]));
     expect(byKey).toMatchObject({
       owner: "fake-owner",
-      "spo:env": "pr-999999",
-      "spo:pr": "999999",
+      "cicd:env": "pr-999999",
+      "cicd:pr": "999999",
     });
     expect(byKey.purpose).toBe("fake-purpose");
     expect(Object.keys(byKey).filter((k) => k.startsWith("pace:"))).toEqual([]);
@@ -134,8 +134,8 @@ describe("demo environment", () => {
         t.Value,
       ]),
     );
-    expect(byKey["spo:env"]).toBe("demo");
-    expect(byKey["spo:pr"]).toBeUndefined();
+    expect(byKey["cicd:env"]).toBe("demo");
+    expect(byKey["cicd:pr"]).toBeUndefined();
   });
 
   test("Cognito self sign-up stays off", () => {
@@ -205,7 +205,7 @@ test("owner and purpose tags are only added when set in context", () => {
   const { template } = synth(undefined, { owner: "", purpose: "" });
   const bucket = Object.values(template.findResources("AWS::S3::Bucket"))[0];
   const keys = (bucket.Properties.Tags as { Key: string }[]).map((t) => t.Key);
-  expect(keys).toContain("spo:env"); // positive control
+  expect(keys).toContain("cicd:env"); // positive control
   expect(keys).not.toContain("owner");
   expect(keys).not.toContain("purpose");
 });

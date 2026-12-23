@@ -27,9 +27,9 @@ export function getBranchPrefix(node: Node): string {
 }
 
 /**
- * Tags every resource under `scope`. `spo:env` and `spo:pr` are functional: the
+ * Tags every resource under `scope`. `cicd:env` and `cicd:pr` are functional: the
  * branch environment reaper selects stacks by them. Branch environments carry
- * `spo:env=pr-<n>` and `spo:pr=<n>`; the demo carries `spo:env=demo`.
+ * `cicd:env=pr-<n>` and `cicd:pr=<n>`; the demo carries `cicd:env=demo`.
  *
  * `owner` and `purpose` come from the context values of the same names
  * (`-c owner=...`) and are added only when set.
@@ -46,13 +46,13 @@ export function applyEnvTags(scope: IConstruct, branchPrefix: string): void {
     }
   }
   if (branchPrefix === "") {
-    tags.add("spo:env", "demo");
+    tags.add("cicd:env", "demo");
     return;
   }
   const env = branchPrefix.slice(0, -1);
-  tags.add("spo:env", env);
+  tags.add("cicd:env", env);
   const pr = /^pr-(\d+)$/.exec(env);
   if (pr) {
-    tags.add("spo:pr", pr[1]);
+    tags.add("cicd:pr", pr[1]);
   }
 }
