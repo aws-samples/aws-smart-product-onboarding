@@ -64,9 +64,10 @@ Write your answer in exactly this shape:
     - <at most three non-blocking observations, optional>
 
 Repeat the `### BLOCKING` section for each defect you keep. The `Normal use` line names where the
-files show the trigger happening; if you cannot name one, or the trigger needs a race, a transient
-failure or an input from "What is not a finding", the candidate belongs under `Dropped`. Under
-`Dropped`, give one line for
+files show the trigger happening; if you cannot name one, or the trigger is one of the kinds that
+"What is not a finding" rules out, the candidate belongs under `Dropped`. That section's own limits
+apply: a race or a failure the change itself creates, or one the code does not fail safe on, is
+still a finding. Under `Dropped`, give one line for
 every first-pass candidate you did not keep, so the author can see what was considered; write
 `Dropped: none` when you kept them all or there were none. When the verdict is BLOCK, end with
 this line exactly:
