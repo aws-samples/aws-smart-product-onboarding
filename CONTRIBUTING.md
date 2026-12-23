@@ -82,7 +82,7 @@ commit stays in the history, and fixing a finding before review is cheaper than 
 
 | Check | What it finds | Run locally |
 | --- | --- | --- |
-| gitleaks, with the rules in `.gitleaks.toml` | Secrets and AWS account IDs in commits and commit messages | Automatic on `git commit` through the [lefthook](lefthook.yml) hooks that `pnpm install` sets up (`pnpm exec lefthook install` if they are missing; needs `gitleaks` on your path). Before pushing, scan the whole branch as PR Build does (commands below). |
+| gitleaks, with the rules in `.gitleaks.toml` | Secrets and AWS account IDs in commits and commit messages | Automatic on `git commit` through the [lefthook](lefthook.yml) hooks that `pnpm install` sets up (`pnpm exec lefthook install` if they are missing; needs `gitleaks` 8.19 or later on your path; PR Build uses 8.30.1). Before pushing, scan the whole branch as PR Build does (commands below). |
 | cdk-nag (`AwsSolutionsChecks`) | Insecure infrastructure settings in the CDK stack | `pnpm exec nx run @aws-samples/smart-product-onboarding-infra:test --output-style=stream` fails on any unsuppressed `AwsSolutions` error; the synth reports them too. |
 
 Set `BASE` to this repository's `main` as your clone knows it: `origin/main` in a clone of this repository, or
