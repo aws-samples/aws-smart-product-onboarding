@@ -12,6 +12,7 @@ import {
   aws_stepfunctions as sfn,
   Duration,
   RemovalPolicy,
+  Stack,
 } from "aws-cdk-lib";
 import {
   AccessLogFormat,
@@ -31,6 +32,7 @@ import {
   UploadFileFunction,
 } from "./api-handler-functions";
 import { OpenApiRestApi } from "./open-api-rest-api";
+import { getBranchPrefix } from "../../branch-prefix";
 import { ApiPersistence } from "../api-persistence/api-persistence";
 import { AttributeExtractionTaskFunction } from "../sfn-attributes-task/sfn-attributes-task";
 import { ClassificationTaskFunction } from "../sfn-classification-task/sfn-classification-task";
@@ -248,7 +250,11 @@ export class SmartProductOnboardingAPI extends Construct {
 
     const accessLogs = new logs.LogGroup(this, "AccessLogs", {
       retention: logs.RetentionDays.ONE_MONTH,
-      removalPolicy: RemovalPolicy.RETAIN,
+      // Branch environments are destroyed with their stack; the demo keeps its access logs.
+      removalPolicy:
+        getBranchPrefix(Stack.of(this).node) === ""
+          ? RemovalPolicy.RETAIN
+          : RemovalPolicy.DESTROY,
     });
 
     this.api = new OpenApiRestApi(this, id, {

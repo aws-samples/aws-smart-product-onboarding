@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: MIT-0
  */
 
-import { Node } from "constructs";
+import { Tags } from "aws-cdk-lib";
+import { IConstruct, Node } from "constructs";
 
 const DEFAULT_BRANCH_NAME = "mainline";
 
@@ -23,4 +24,35 @@ export function getBranchPrefix(node: Node): string {
     return "";
   }
   return branch.replace(/[^a-zA-Z0-9-]/g, "-") + "-";
+}
+
+/**
+ * Tags every resource under `scope`. `cicd:env` and `cicd:pr` are functional: the
+ * branch environment reaper selects stacks by them. Branch environments carry
+ * `cicd:env=pr-<n>` and `cicd:pr=<n>`; the demo carries `cicd:env=demo`.
+ *
+ * `owner` and `purpose` come from the context values of the same names
+ * (`-c owner=...`) and are added only when set.
+ */
+export function applyEnvTags(scope: IConstruct, branchPrefix: string): void {
+  const tags = Tags.of(scope);
+  for (const [tag, key] of [
+    ["owner", "owner"],
+    ["purpose", "purpose"],
+  ]) {
+    const value = scope.node.tryGetContext(key);
+    if (value) {
+      tags.add(tag, String(value));
+    }
+  }
+  if (branchPrefix === "") {
+    tags.add("cicd:env", "demo");
+    return;
+  }
+  const env = branchPrefix.slice(0, -1);
+  tags.add("cicd:env", env);
+  const pr = /^pr-(\d+)$/.exec(env);
+  if (pr) {
+    tags.add("cicd:pr", pr[1]);
+  }
 }
