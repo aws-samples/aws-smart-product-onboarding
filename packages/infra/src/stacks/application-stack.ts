@@ -104,7 +104,8 @@ export class ApplicationStack extends Stack {
 
     const apiPersistence = new ApiPersistence(this, "ApiPersistence");
 
-    // This policy gets populated in the metaclasses notebook to grant read access to the DynamoDB table created there.
+    // Read access to the word embeddings table. Either the sharedWordEmbeddingsTable context grants it below, or the
+    // metaclasses notebook populates this policy for the table it creates.
     const wordEmbeddingsPolicy = new iam.ManagedPolicy(
       this,
       "WordEmbeddingsPolicy",
@@ -153,7 +154,8 @@ export class ApplicationStack extends Stack {
       [
         {
           id: "AwsSolutions-IAM5",
-          reason: "This policy is populated by the metaclasses notebook.",
+          reason:
+            "This policy is populated by the metaclasses notebook or, when the sharedWordEmbeddingsTable context is set, granted read on that one table.",
         },
       ],
       true,
