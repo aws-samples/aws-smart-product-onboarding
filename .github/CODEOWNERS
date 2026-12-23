@@ -1,3 +1,3 @@
 # Workflows and the CI identity stack control AWS credentials; changes need an owner review.
-/.github/ @jstrunk @donatoaz
-/packages/infra/src/ci/ @jstrunk @donatoaz
+/.github/ @aws-samples/pace-engineering @jstrunk @donatoaz
+/packages/infra/src/ci/ @aws-samples/pace-engineering @jstrunk @donatoaz
