@@ -22,6 +22,37 @@ account ID. Optional repository variables: `AWS_REGION` (default `us-east-1`), `
 tags), `GPC_S3_KEY` (category tree key in the shared-data bucket), and `BRANCH_ENV_REAPER_ARMED` (`true` lets the
 reaper delete; any other value keeps it plan-only).
 
+## Required check: "Branch env: deploy + e2e"
+
+`branch-env.yml` runs from `main`, so it posts its result to the PR as a check run named **Branch env: deploy +
+e2e** on the PR's head SHA:
+
+- `in_progress` while it deploys and tests;
+- `success` or `failure` after the e2e tests, with the environment name and the e2e counts;
+- `action_required` when the author is a fork or has no write permission, until a maintainer comments
+  `/deploy-env <full head sha>` or uses **Run workflow**;
+- `success` with "No deployable change: only docs changed" when every changed file is `*.md` or under
+  `documentation/`.
+
+A new push has a new head SHA without the check, so the PR is blocked again until that commit has run.
+
+To make the check required, a repository admin adds a **separate** ruleset on `main` (this repository does not
+create rulesets):
+
+- target: the default branch;
+- rule "Require status checks to pass": the check `Branch env: deploy + e2e` from the **GitHub Actions** app
+  (integration ID 15368), so a check with the same name from another app does not count;
+- bypass list: **empty**.
+
+It must be a ruleset of its own, because a bypass applies to a whole ruleset. The admin bypass on the existing
+"protect main" ruleset skips every rule in it, so a required check added there would be bypassed along with the
+review rules. In a separate ruleset with no bypass actors, the e2e requirement holds even when an admin bypasses
+"protect main".
+
+No workflow triggered by `pull_request` may have `checks: write` or `statuses: write` (except the AI review lanes,
+which post their own differently named checks). `.github/scripts/tests/test_pr_report.py` enforces this. For fork
+PRs GitHub grants only a read-only token anyway.
+
 ## Trust policy
 
 Each role has one `sts:AssumeRoleWithWebIdentity` statement for the provider `token.actions.githubusercontent.com`.
@@ -56,7 +87,8 @@ Both roles, each scoped to its own environment (demo: the stack `smart-product-o
   `SSMParameterPrefix` output.
 - `dynamodb:DescribeTable` and `dynamodb:BatchGetItem` on the shared `SmartProductOnboarding-english_vectors` table.
 - `s3:PutObject`, `GetObject`, `ListBucket` and `DeleteObject` on the environment's configuration bucket (CDK names it
-  after the stack: `smart-product-onboarding-configurationbucket*` or `pr-*-smart-product-onboarding-configurationbucket*`).
+  after the stack: `smart-product-onboarding-configurationbucket*` or `pr-*-smart-product-onbo*-configurationbucket*`;
+  CloudFormation shortens the stack name inside branch bucket names, as in `pr-175-smart-product-onbo-configurationbucket...`).
 - Cognito `AdminCreateUser`, `AdminDeleteUser`, `AdminGetUser` and `AdminSetUserPassword` on the environment's user
   pool, for the e2e test user.
 
@@ -66,6 +98,10 @@ The branch role can also tear environments down:
   limited to `iam:PassedToService=cloudformation.amazonaws.com` (DeleteStack reuses the stack's role).
 - `ssm:DeleteParameter` on `/ProductCategorization/pr-*` (the configure script creates `CategorizationConfig` outside
   the stack).
+- `cloudformation:DescribeStackResources` on `pr-*-smart-product-onboarding` stacks, and `s3:ListBucket`,
+  `s3:ListBucketVersions`, `s3:DeleteObject` and `s3:DeleteObjectVersion` on `pr-*-smart-product-onbo*`
+  buckets. S3 delivers server access logs late, so a log can land in the logs bucket after the stack emptied it; the
+  teardown then waits for delivery to settle, empties the stack's failed buckets and deletes the stack again.
 
 Neither role needs IAM write permissions. The stack grants its functions read access to the shared table itself.
 

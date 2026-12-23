@@ -42,6 +42,12 @@ outputs:
   api-url:
     description: The deployed API URL.
     value: ${{ steps.deploy.outputs.api-url }}
+  e2e-passed:
+    description: e2e tests that passed (empty when they did not run).
+    value: ${{ steps.e2e.outputs.passed }}
+  e2e-failed:
+    description: e2e tests that failed or errored (empty when they did not run).
+    value: ${{ steps.e2e.outputs.failed }}
 
 runs:
   using: composite
@@ -148,4 +154,11 @@ runs:
       run: |
         marker=()
         [ "$MODEL_TESTS" = true ] || marker=(-m "not model")
-        uv run --project e2e --frozen --no-dev pytest e2e "${marker[@]}"
+        uv run --project e2e --frozen --no-dev pytest e2e "${marker[@]}" --junitxml "$RUNNER_TEMP/e2e.xml"
+
+    # Counts for the PR comment, read from the JUnit report (absent when the tests did not run).
+    - name: Count the e2e results
+      id: e2e
+      if: always()
+      shell: bash
+      run: python3 .github/scripts/junit-counts.py "$RUNNER_TEMP/e2e.xml" >> "$GITHUB_OUTPUT"

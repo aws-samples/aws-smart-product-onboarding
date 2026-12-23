@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="9" failures="0" skipped="0" tests="10" time="0.247" timestamp="2026-12-23T17:53:43.762093+00:00" hostname="redacted"><testcase classname="test_api" name="test_operations_list_matches_the_openapi_definition" time="0.001" /><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[categorizeProduct]" time="0.159"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[createBatchExecution]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[downloadFile]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[extractAttributes]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[generateProduct]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[getBatchExecution]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[listBatchExecutions]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[metaclass]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase><testcase classname="test_api" name="test_every_operation_refuses_an_unauthenticated_call[uploadFile]" time="0.000"><error message="failed on setup with &quot;KeyError: 'ApiUrl'&quot;">@pytest.fixture(scope="session")
+    def deployment() -&gt; Deployment:
+        env = (os.environ.get(k, "") for k in ("SPO_API_URL", "SPO_USER_POOL_ID", "SPO_USER_POOL_CLIENT_ID"))
+        api_url, pool, client = env
+        if not (api_url and pool and client):
+            out = _stack_outputs()
+&gt;           api_url, pool, client = out["ApiUrl"], out["UserPool"], out["UserPoolClient"]
+                                    ^^^^^^^^^^^^^
+E           KeyError: 'ApiUrl'
+
+e2e/conftest.py:58: KeyError</error></testcase></testsuite></testsuites>
