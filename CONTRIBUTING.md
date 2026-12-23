@@ -85,9 +85,14 @@ commit stays in the history, and fixing a finding before review is cheaper than 
 | gitleaks, with the rules in `.gitleaks.toml` | Secrets and AWS account IDs in commits and commit messages | Automatic on `git commit` through the [lefthook](lefthook.yml) hooks that `pnpm install` sets up (`pnpm exec lefthook install` if they are missing; needs `gitleaks` on your path). Before pushing, scan the whole branch as PR Build does (commands below). |
 | cdk-nag (`AwsSolutionsChecks`) | Insecure infrastructure settings in the CDK stack | `pnpm exec nx run @aws-samples/smart-product-onboarding-infra:test --output-style=stream` fails on any unsuppressed `AwsSolutions` error; the synth reports them too. |
 
+Set `BASE` to this repository's `main` as your clone knows it: `origin/main` in a clone of this repository, or
+`upstream/main` in a clone of a fork (after `git fetch upstream`). Fetch it first so the range holds only your
+commits.
+
 ```bash
-gitleaks git --log-opts="-m origin/main..HEAD" --config .gitleaks.toml --redact --no-banner
-git log --format=%B origin/main..HEAD | gitleaks stdin --config .gitleaks.toml --redact --no-banner
+BASE=origin/main
+gitleaks git --log-opts="-m $BASE..HEAD" --config .gitleaks.toml --redact --no-banner
+git log --format=%B "$BASE..HEAD" | gitleaks stdin --config .gitleaks.toml --redact --no-banner
 ```
 
 These run only in CI or on GitHub, so read their results on the pull request:
@@ -100,7 +105,8 @@ These run only in CI or on GitHub, so read their results on the pull request:
 
 ### What decides done
 
-Local checks are the first gate. A change is done when these checks pass on the pull request's latest commit:
+Local checks are the first gate. A change is done when `build` and `Branch env: deploy + e2e` pass on the pull
+request's latest commit, and every AI review finding on that commit is fixed or answered:
 
 - `build` ([PR Build](.github/workflows/pr-build.yml)): secret scan, generated-code drift, tests, lint and synth.
 - `Branch env: deploy + e2e` ([Branch environment](.github/workflows/branch-env.yml)): deploys the PR as its own
@@ -110,9 +116,9 @@ Local checks are the first gate. A change is done when these checks pass on the 
   without a deploy. The environment is destroyed when the PR closes.
 - `AI review: Claude Opus` and `AI review: GPT` ([AI review](.github/ai-review/README.md)): two independent
   reviews, each posting a PR comment. They skip drafts, and a maintainer starts them on fork PRs with
-  `/ai-review`. They are advisory, and a lane that finds a blocking defect or cannot finish reports neutral, so
-  read its comment unless the check is success. Fix real findings, or reply with the reason a finding does not
-  hold.
+  `/ai-review`. They are advisory: a lane that finds a blocking defect or cannot finish reports neutral, so read
+  its comment unless the check is success. Fix real findings with a new commit, or reply with the reason a finding
+  does not hold; a neutral check with an answered finding does not hold the PR back.
 
 ### Review and merge
 
