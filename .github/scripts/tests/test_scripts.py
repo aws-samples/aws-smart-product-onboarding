@@ -325,7 +325,7 @@ class LateLogsAws(FakeAws):
     `late` logs arrive one per delete attempt: an attempt fails while the bucket holds any object.
     """
 
-    def __init__(self, stacks, late=1, bucket="pr-1-smart-product-onboarding-logsbucket9c4d-abc", status="DELETE_FAILED"):
+    def __init__(self, stacks, late=1, bucket="pr-1-smart-product-onboarding-logsbucket9c4d8843-abc", status="DELETE_FAILED"):
         super().__init__(stacks)
         self.bucket, self.status, self.late, self.objects = bucket, status, late, []
 
@@ -386,6 +386,16 @@ class LateAccessLogTests(unittest.TestCase):
                 self.assertEqual(rc, 1)
                 self.assertFalse([c for c in aws.calls if c[0] == "s3api"])
 
+    def test_bucket_names_truncated_by_cloudformation_qualify(self):
+        # the real pr-175 bucket names: CloudFormation shortens the stack name to fit the logical id
+        for bucket in ("pr-1-smart-product-onbo-configurationbucket6fcac-jptmqhwsebby",
+                       "pr-1-smart-product-onboardin-inputbucket7b6df88a-trnj9xk505kd"):
+            with self.subTest(bucket=bucket):
+                aws = LateLogsAws([pr_stack(1)], late=1, bucket=bucket)
+                rc, _, log = self.run_reap(aws)
+                self.assertEqual(rc, 0, log)
+                self.assertTrue([c for c in aws.calls if c[1] == "delete-objects"])
+
     def test_only_buckets_that_failed_to_delete(self):
         aws = LateLogsAws([pr_stack(1)], late=1, status="DELETE_COMPLETE")
         rc, _, _ = self.run_reap(aws)
@@ -397,7 +407,7 @@ class LateAccessLogTests(unittest.TestCase):
         m = mutant("reap.py", "for attempt in range(1, DELETE_ATTEMPTS + 1):", "for attempt in range(1, 2):")
         self.assertEqual(self.run_reap(LateLogsAws([pr_stack(1)], late=1), mod=m)[0], 1)
         # without the name guard a bucket of another stack would be emptied
-        m = mutant("reap.py", 'and (r.get("PhysicalResourceId") or "").startswith(name.lower() + "-")', "")
+        m = mutant("reap.py", 'and (r.get("PhysicalResourceId") or "").startswith(prefix)', "")
         aws = LateLogsAws([pr_stack(1)], late=1, bucket="smart-product-onboarding-logsbucket-demo")
         self.run_reap(aws, mod=m)
         self.assertTrue([c for c in aws.calls if c[0] == "s3api"], "mutant should reach the demo bucket")

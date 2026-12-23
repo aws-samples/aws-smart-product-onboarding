@@ -140,14 +140,23 @@ def param_name(prefix: str, pr: int) -> str | None:
 
 
 def failed_buckets(name: str, aws=run_aws) -> list[str]:
-    """Buckets of this stack that failed to delete. Only names CDK derived from this stack's name qualify."""
+    """Buckets of this stack that failed to delete.
+
+    CloudFormation names a generated bucket after the stack, truncating the stack name to fit
+    (pr-175-smart-product-onbo-configurationbucket...), so only the pr-<n>- prefix is checked, on top of the bucket
+    being one of this stack's own resources.
+    """
+    m = STACK_RE.match(name)
+    if not m:
+        return []
+    prefix = f"pr-{m.group(1)}-smart-product-onbo"
     resources = aws("cloudformation", "describe-stack-resources", "--stack-name", name).get("StackResources", [])
     return [
         r["PhysicalResourceId"]
         for r in resources
         if r.get("ResourceType") == "AWS::S3::Bucket"
         and r.get("ResourceStatus") == "DELETE_FAILED"
-        and (r.get("PhysicalResourceId") or "").startswith(name.lower() + "-")
+        and (r.get("PhysicalResourceId") or "").startswith(prefix)
     ]
 
 

@@ -56,7 +56,8 @@ Both roles, each scoped to its own environment (demo: the stack `smart-product-o
   `SSMParameterPrefix` output.
 - `dynamodb:DescribeTable` and `dynamodb:BatchGetItem` on the shared `SmartProductOnboarding-english_vectors` table.
 - `s3:PutObject`, `GetObject`, `ListBucket` and `DeleteObject` on the environment's configuration bucket (CDK names it
-  after the stack: `smart-product-onboarding-configurationbucket*` or `pr-*-smart-product-onboarding-configurationbucket*`).
+  after the stack: `smart-product-onboarding-configurationbucket*` or `pr-*-smart-product-onbo*-configurationbucket*`;
+  CloudFormation shortens the stack name inside branch bucket names, as in `pr-175-smart-product-onbo-configurationbucket...`).
 - Cognito `AdminCreateUser`, `AdminDeleteUser`, `AdminGetUser` and `AdminSetUserPassword` on the environment's user
   pool, for the e2e test user.
 
@@ -67,7 +68,7 @@ The branch role can also tear environments down:
 - `ssm:DeleteParameter` on `/ProductCategorization/pr-*` (the configure script creates `CategorizationConfig` outside
   the stack).
 - `cloudformation:DescribeStackResources` on `pr-*-smart-product-onboarding` stacks, and `s3:ListBucket`,
-  `s3:ListBucketVersions`, `s3:DeleteObject` and `s3:DeleteObjectVersion` on `pr-*-smart-product-onboarding-*`
+  `s3:ListBucketVersions`, `s3:DeleteObject` and `s3:DeleteObjectVersion` on `pr-*-smart-product-onbo*`
   buckets. S3 delivers server access logs late, so a log can land in the logs bucket after the stack emptied it; the
   teardown then waits for delivery to settle, empties the stack's failed buckets and deletes the stack again.
 
