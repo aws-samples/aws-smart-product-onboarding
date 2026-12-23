@@ -89,10 +89,10 @@ Set `BASE` to this repository's `main`, fetched first, so the range holds only y
 
 ```bash
 # In a clone of this repository:
-git fetch origin main && BASE=origin/main
+git fetch origin +main:refs/remotes/origin/main && BASE=origin/main
 # In a clone of a fork, add this repository as upstream once, then:
 #   git remote add upstream https://github.com/aws-samples/aws-smart-product-onboarding.git
-#   git fetch upstream main && BASE=upstream/main
+#   git fetch upstream +main:refs/remotes/upstream/main && BASE=upstream/main
 gitleaks git --log-opts="-m $BASE..HEAD" --config .gitleaks.toml --redact --no-banner
 git log --format=%B "$BASE..HEAD" | gitleaks stdin --config .gitleaks.toml --redact --no-banner
 ```
