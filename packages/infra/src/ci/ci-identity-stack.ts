@@ -73,6 +73,8 @@ export interface CiIdentityStackProps extends StackProps {
   readonly githubRepositoryId: string;
   /** Email that receives budget alerts. No subscriber is created when unset. */
   readonly budgetNotificationEmail?: string;
+  /** ARN of an existing GitHub OIDC provider to use. Created when unset. */
+  readonly githubOidcProviderArn?: string;
 }
 
 export function environmentSubject(environment: string): string {
@@ -91,10 +93,18 @@ export class CiIdentityStack extends Stack {
   constructor(scope: Construct, id: string, props: CiIdentityStackProps) {
     super(scope, id, props);
 
-    const provider = new iam.OidcProviderNative(this, "GitHubOidcProvider", {
-      url: `https://${GITHUB_OIDC_HOST}`,
-      clientIds: ["sts.amazonaws.com"],
-    });
+    // IAM allows one provider per URL, so an account shared by several
+    // blueprints reuses the provider another stack created.
+    const provider = props.githubOidcProviderArn
+      ? iam.OidcProviderNative.fromOidcProviderArn(
+          this,
+          "GitHubOidcProvider",
+          props.githubOidcProviderArn,
+        )
+      : new iam.OidcProviderNative(this, "GitHubOidcProvider", {
+          url: `https://${GITHUB_OIDC_HOST}`,
+          clientIds: ["sts.amazonaws.com"],
+        });
 
     this.sharedDataBucket = this.addSharedDataBucket();
     const sharedDataBucket = this.sharedDataBucket.bucketName;

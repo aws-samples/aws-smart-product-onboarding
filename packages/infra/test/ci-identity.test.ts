@@ -10,7 +10,7 @@ import { CiIdentityStack } from "../src/ci/ci-identity-stack";
 
 const REPO = "repo:aws-samples/aws-smart-product-onboarding:environment:";
 
-function synth(email?: string) {
+function synth(email?: string, githubOidcProviderArn?: string) {
   const app = new App();
   Aspects.of(app).add(new AwsSolutionsChecks());
   const stack = new CiIdentityStack(app, "ci", {
@@ -18,6 +18,7 @@ function synth(email?: string) {
     owner: "test-owner",
     githubRepositoryId: "123456",
     budgetNotificationEmail: email,
+    githubOidcProviderArn,
   });
   app.synth();
   return { stack, template: Template.fromStack(stack) };
@@ -49,6 +50,22 @@ describe("CiIdentityStack", () => {
       Url: "https://token.actions.githubusercontent.com",
       ClientIdList: ["sts.amazonaws.com"],
     });
+  });
+
+  test("uses an existing OIDC provider when its ARN is given", () => {
+    const arn =
+      "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com";
+    const { template: shared } = synth(undefined, arn);
+    shared.resourceCountIs("AWS::IAM::OIDCProvider", 0);
+    const principals = Object.values(
+      shared.findResources("AWS::IAM::Role"),
+    ).map(
+      (r) =>
+        (r as RoleResource).Properties.AssumeRolePolicyDocument.Statement[0]
+          .Principal,
+    );
+    expect(principals).toEqual([{ Federated: arn }, { Federated: arn }]);
+    shared.hasOutput("GitHubOidcProviderArn", { Value: arn });
   });
 
   const WF = "aws-samples/aws-smart-product-onboarding/.github/workflows/";

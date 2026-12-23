@@ -32,6 +32,7 @@ new CiIdentityStack(app, "smart-product-onboarding-ci-identity", {
   owner: requiredContext("owner"),
   githubRepositoryId: requiredContext("githubRepositoryId"),
   budgetNotificationEmail: app.node.tryGetContext("budgetNotificationEmail"),
+  githubOidcProviderArn: app.node.tryGetContext("githubOidcProviderArn"),
   description:
     "GitHub Actions OIDC provider, deploy roles and cost budget for smart-product-onboarding CI/CD",
 });

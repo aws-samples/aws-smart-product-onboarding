@@ -82,6 +82,7 @@ variables.
 | `owner` | yes | `owner` tag: the people who own the account (aliases) |
 | `githubRepositoryId` | yes | `repository_id` trust condition. Get it with `gh api repos/aws-samples/aws-smart-product-onboarding -q .id` |
 | `budgetNotificationEmail` | no | Budget alert recipient. Without it the budget has no alerts |
+| `githubOidcProviderArn` | no | ARN of an existing GitHub OIDC provider to use instead of creating one. Leave it unset for the default, one account per blueprint. Set it only when several blueprints share an account and another stack already owns the provider |
 
 The account comes from your credentials (`CDK_DEFAULT_ACCOUNT`). The region is
 always `us-east-1`.
@@ -110,9 +111,10 @@ Revisit this before the account holds anything else.
 ## Deploy (once per account, by a person)
 
 Prerequisites: account admin credentials for the target account and the
-default CDK bootstrap (`CDKToolkit`) in `us-east-1`. The account must have no
-other IAM OIDC provider for `token.actions.githubusercontent.com` (IAM allows
-one per URL), and no other stack may own the SSM parameter
+default CDK bootstrap (`CDKToolkit`) in `us-east-1`. Unless you pass
+`githubOidcProviderArn`, the account must have no other IAM OIDC provider for
+`token.actions.githubusercontent.com` (IAM allows one per URL). No other stack
+may own the SSM parameter
 `/smart-product-onboarding/shared-data/bucket-name`.
 
 ```bash
