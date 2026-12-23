@@ -166,6 +166,14 @@ class FakeAws:
     def __call__(self, *args):
         self.calls.append(args)
         if args[:2] == ("cloudformation", "describe-stacks"):
+            if "--stack-name" in args:  # like the CLI: one stack, or a ValidationError when it does not exist
+                name = args[args.index("--stack-name") + 1]
+                found = [s for s in self.stacks if s["StackName"] == name]
+                if not found:
+                    raise subprocess.CalledProcessError(
+                        254, "aws", stderr=f"An error occurred (ValidationError): Stack with id {name} does not exist"
+                    )
+                return {"Stacks": found}
             return {"Stacks": self.stacks}
         if args[:2] == ("cloudformation", "wait") and self.fail_wait:
             raise subprocess.CalledProcessError(255, "aws", stderr="Waiter failed")
@@ -329,9 +337,42 @@ class SinglePrAndCapacityTests(ReapBase, unittest.TestCase):
         self.assertEqual((rc, aws.mutating), (0, []))
 
     def test_pr_flag_mutation(self):
-        m = mutant("reap.py", 'if s["StackName"] == f"pr-{args.pr}-smart-product-onboarding"]', "if True]")
+        m = mutant("reap.py", 'stacks = [s for s in describe_stack(name, aws) if s["StackName"] == name]',
+                   "stacks = list_stacks(aws)")
         _, aws, _ = self.go([pr_stack(1), pr_stack(2)], [], argv=["--armed", "--pr", "2"], mod=m)
         self.assertEqual(len([c for c in aws.mutating if c[1] == "delete-stack"]), 2)
+
+    def test_pr_flag_for_a_pr_without_an_environment_is_a_green_no_op(self):
+        # PR #172's own close notice: no pr-172 stack, and listing every stack is not needed (or allowed)
+        rc, aws, log = self.go([DEMO, pr_stack(1)], [], argv=["--armed", "--pr", "172"])
+        self.assertEqual((rc, aws.mutating), (0, []))
+        self.assertIn("no stack for PR 172", log)
+        self.assertEqual([c for c in aws.calls if c[:2] == ("cloudformation", "describe-stacks")],
+                         [("cloudformation", "describe-stacks", "--stack-name", "pr-172-smart-product-onboarding")])
+
+    def test_pr_flag_other_describe_errors_still_fail(self):
+        def denied(*args):
+            raise subprocess.CalledProcessError(254, "aws", stderr="An error occurred (AccessDenied)")
+        with self.assertRaises(subprocess.CalledProcessError):
+            reap.main(["--repo", REPO, "--armed", "--pr", "3"], aws=denied, prs=lambda r: set(), now=NOW, log=print)
+
+    def test_run_aws_prints_masked_stderr(self):
+        fake = types.SimpleNamespace(
+            returncode=254, stdout="",
+            stderr="User: arn:aws:sts::123456789012:assumed-role/R/s is not authorized on account 123456789012",
+        )
+        err = io.StringIO()
+        old_run, old_err = reap.subprocess.run, sys.stderr
+        reap.subprocess.run, sys.stderr = (lambda *a, **k: fake), err
+        try:
+            with self.assertRaises(subprocess.CalledProcessError):
+                reap.run_aws("cloudformation", "describe-stacks")
+        finally:
+            reap.subprocess.run, sys.stderr = old_run, old_err
+        out = err.getvalue()
+        self.assertIn("not authorized", out)  # positive control: the CLI's message is shown
+        self.assertNotIn("123456789012", out)
+        self.assertNotIn("arn:aws:sts", out)
 
     # Correctly tagged neighbours for the capacity count: the demo, and another repository's branch env.
     CAP_DEMO = stack("smart-product-onboarding", env="demo")

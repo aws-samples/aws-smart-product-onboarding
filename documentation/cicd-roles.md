@@ -13,6 +13,10 @@ own account. This page is the contract those roles must meet.
 | `branch-env-auto` | `main` only | none | `BRANCH_ENV_ROLE_ARN` | `branch-env.yml` (trusted authors), `branch-env-destroy.yml`, `branch-env-reaper.yml` |
 | `branch-env-approval` | `main` only | required | `BRANCH_ENV_ROLE_ARN` | `branch-env.yml` (forks and other authors) |
 
+**Approving a run in `branch-env-approval` deploys that pull request's template with account-admin rights** (the
+default CDK bootstrap execution role has `AdministratorAccess`), so review the PR's code and infrastructure changes
+as you would an admin change before you approve.
+
 Store the role ARNs as environment secrets, not variables. Actions logs print variables, and an ARN contains the
 account ID. Optional repository variables: `AWS_REGION` (default `us-east-1`), `OWNER_TAG` and `PURPOSE_TAG` (stack
 tags), `GPC_S3_KEY` (category tree key in the shared-data bucket), and `BRANCH_ENV_REAPER_ARMED` (`true` lets the
@@ -47,7 +51,8 @@ Both roles, each scoped to its own environment (demo: the stack `smart-product-o
   (demo `/ProductCategorization/*` but not `/ProductCategorization/pr-*`; branch `/ProductCategorization/pr-*`), and
   `GetParameter` on `/smart-product-onboarding/shared-data/*`.
 - `s3:GetObject` and `s3:ListBucket` on the shared-data bucket that holds the category trees.
-- `cloudformation:DescribeStacks` on `*`: the reaper and the capacity check list stacks, and configure reads the
+- `cloudformation:DescribeStacks` and `cloudformation:ListStacks` on `*`: the reaper and the capacity check list
+  stacks (a `describe-stacks` call without a stack name is authorized as `ListStacks` too), and configure reads the
   `SSMParameterPrefix` output.
 - `dynamodb:DescribeTable` and `dynamodb:BatchGetItem` on the shared `SmartProductOnboarding-english_vectors` table.
 - `s3:PutObject`, `GetObject`, `ListBucket` and `DeleteObject` on the environment's configuration bucket (CDK names it

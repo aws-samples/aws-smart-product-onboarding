@@ -52,9 +52,11 @@ runs:
         ROLE: ${{ inputs.role-arn }}
         ASSEMBLY: ${{ inputs.assembly }}
         STACK: ${{ inputs.stack }}
+        REPOSITORY_ID: ${{ github.repository_id }}
       run: |
         [ -n "$ROLE" ] || { echo "::error::The deploy role secret is not set on this job's environment."; exit 1; }
-        python3 .github/scripts/check-assembly.py --assembly "$ASSEMBLY" --stack "$STACK"
+        python3 .github/scripts/check-assembly.py --assembly "$ASSEMBLY" --stack "$STACK" \
+          --repo "$GITHUB_REPOSITORY" --repository-id "$REPOSITORY_ID"
 
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

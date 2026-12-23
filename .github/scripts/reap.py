@@ -38,9 +38,31 @@ PARAM_NAME = "CategorizationConfig"
 TAG_REPO, TAG_ENV, TAG_PR = "cicd:repo", "cicd:env", "cicd:pr"
 
 
+ARN_RE = re.compile(r"arn:aws[a-z-]*:[^\s\"',]*")
+ACCOUNT_RE = re.compile(r"(?<![0-9])[0-9]{12}(?![0-9])")
+
+
+def mask(text: str) -> str:
+    """The logs are public: hide ARNs and account IDs before printing anything AWS returned."""
+    return ACCOUNT_RE.sub("************", ARN_RE.sub("arn:***", text or ""))
+
+
 def run_aws(*args: str) -> dict:
-    out = subprocess.run(["aws", *args, "--output", "json"], check=True, capture_output=True, text=True).stdout
-    return json.loads(out) if out.strip() else {}
+    proc = subprocess.run(["aws", *args, "--output", "json"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(f"reap: aws {' '.join(args[:2])} exited {proc.returncode}: {mask(proc.stderr.strip())}", file=sys.stderr)
+        raise subprocess.CalledProcessError(proc.returncode, ["aws", *args[:2]], proc.stdout, proc.stderr)
+    return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+
+def describe_stack(name: str, aws=run_aws) -> list[dict]:
+    """The named stack, or [] when it does not exist (a destroy for a PR that never had an environment)."""
+    try:
+        return aws("cloudformation", "describe-stacks", "--stack-name", name).get("Stacks", [])
+    except subprocess.CalledProcessError as e:
+        if "does not exist" in (e.stderr or ""):
+            return []
+        raise
 
 
 def open_pr_numbers(repo: str) -> set[int]:
@@ -149,15 +171,17 @@ def main(argv=None, aws=run_aws, prs=open_pr_numbers, now=None, log=print) -> in
         return 2
     armed = (args.armed or os.environ.get("REAP_ARMED") == "1") and not args.plan_only
     limit = int(os.environ.get("REAP_MAX", DEFAULT_MAX))
-    stacks = list_stacks(aws)
     if args.pr is not None:
         if args.pr < 1:
             print("reap: --pr must be a positive integer", file=sys.stderr)
             return 2
-        stacks = [s for s in stacks if s["StackName"] == f"pr-{args.pr}-smart-product-onboarding"]
+        name = f"pr-{args.pr}-smart-product-onboarding"
+        stacks = [s for s in describe_stack(name, aws) if s["StackName"] == name]
         if not stacks:
             log(f"reap: no stack for PR {args.pr}; nothing to do")
             return 0
+    else:
+        stacks = list_stacks(aws)
     reap, refused, kept = plan(stacks, prs(args.repo), now or dt.datetime.now(dt.timezone.utc), args.repo, args.ttl_days)
     for name, why in kept:
         log(f"reap: keep {name}: {why}")

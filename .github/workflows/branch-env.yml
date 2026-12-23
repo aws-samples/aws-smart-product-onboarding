@@ -6,7 +6,8 @@
 #     the PR author has write or admin permission (environment branch-env-auto, no reviewer).
 #   - workflow_dispatch with a PR number and the full head SHA, by a maintainer or by
 #     branch-env-command.yml (`/deploy-env <sha>`). An author without write permission, or a fork, gets
-#     environment branch-env-approval, which waits for a required reviewer.
+#     environment branch-env-approval, which waits for a required reviewer. Approving deploys the PR's
+#     template with account-admin rights (see documentation/cicd-roles.md).
 #
 # No job here checks out or builds pull request code. PR Build (a pull_request workflow, with no
 # credentials and a PR-scoped cache) synthesizes the pr-<n> assembly and uploads it as the

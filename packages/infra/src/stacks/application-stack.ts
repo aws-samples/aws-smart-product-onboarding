@@ -167,7 +167,8 @@ export class ApplicationStack extends Stack {
     });
 
     const appConfig = new AppConfigConstruct(this, "AppConfig", {
-      applicationName: "SmartProductOnboarding",
+      // AppConfig names are unique per account: branch environments must not reuse the demo's.
+      applicationName: branchPrefix + "SmartProductOnboarding",
       environmentName: "default",
     });
 
