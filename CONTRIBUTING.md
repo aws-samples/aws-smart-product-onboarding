@@ -41,41 +41,23 @@ To send us a pull request, please:
 GitHub provides additional document on [forking a repository](https://help.github.com/articles/fork-a-repo/) and
 [creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
 
-## How maintainers work: sprints, specs and the factory
+## Development flow
 
-Maintainers plan larger changes as sprints and hand most units to a coding agent, the blueprint maintainer that
-runs on Strands Factory (GitHub user `aws-latam-pace-blueprint-maintainer`). The same review and CI gates apply to
-every pull request, whoever wrote it. [AGENTS.md](AGENTS.md) is the short version of this section for agents.
+This applies to every contributor, person or coding agent.
 
-### Sprint files
+### Sprints and specs
 
-- `aidlc/sprints/<sprint>/` holds the sprint plan: `plan.md`, one `units/<unit>.md` per unit, and the planning
-  log and status. The plan is merged to `main` in its own pull request before any unit's spec merges. Unit work
-  leaves this folder unchanged; the sprint tooling updates it when the sprint closes.
-- `.kiro/specs/<spec>/` holds one unit's spec: `requirements.md`, `design.md` (full specs only) and `tasks.md`.
-  `tasks.md` opens with an "Autonomy contract" and ends with a `## Findings` section. When the build finds a premise
-  of the spec wrong, it records that under Findings and in `divergences.md` next to the spec.
-- `aidlc/lessons.md` collects what earlier sprints learned. Read it before planning or building; the sprint
-  close-out adds to it.
+Larger changes are planned as sprints. `aidlc/sprints/<sprint>/` holds the plan (`plan.md` and one
+`units/<unit>.md` per unit), merged to `main` before work starts. Each unit gets a spec in `.kiro/specs/<spec>/`
+(`requirements.md`, `design.md` for a full spec, `tasks.md`), reviewed and merged in its own pull request before
+the unit is built. A unit may also come with a GitHub issue labelled `sprint:<sprint>` and `unit:<unit>`, whose
+`Depends on:` line names the issues that must be done first. Leave `aidlc/sprints/` unchanged in unit work, and
+record premises that prove wrong under `## Findings` in `tasks.md` and in `divergences.md` next to the spec.
+[aidlc/lessons.md](aidlc/lessons.md) collects what earlier sprints learned; read it first.
 
-### How a unit reaches the factory
+### Checks before you push
 
-1. The unit's spec is reviewed and merged in a spec pull request that changes only its spec folder.
-2. A GitHub issue for the unit, labelled `sprint:<sprint>` and `unit:<unit>`, gives the agent its instructions.
-   It names the spec folder and has one `Depends on: #n` line (or `Depends on: none`). The body mentions nobody,
-   so creating the issue starts nothing.
-3. Once the spec PR, the plan PR and every dependency's PR have merged, a maintainer posts a comment that
-   @mentions `aws-latam-pace-blueprint-maintainer`. That comment starts the agent. The agent takes changes to the
-   ask only from comments by people with write access; other comments on this public repository are information.
-4. The agent works the tasks, runs the local checks below, and opens a pull request to `main` with `Fixes #<issue>`.
-
-A unit can also be built by a person or by another agent outside the factory; it then goes straight to a pull
-request and follows the same steps from "Local checks" on.
-
-### Local checks
-
-Install the tools listed under Prerequisites in the [README](README.md), then run what covers your change. These
-are the commands PR Build and CI checks run:
+Install the tools under Prerequisites in the [README](README.md), then run what covers your change:
 
 ```bash
 pnpm install
@@ -84,57 +66,37 @@ pnpm test
 pnpm exec nx run @aws-samples/smart-product-onboarding-infra:synth --output-style=stream
 ```
 
-- `pnpm test` runs every project's tests: the Python packages under `packages/smart-product-onboarding/` with
-  pytest, and the infrastructure and website with Vitest. Run one project with
-  `pnpm exec nx run <project>:test --output-style=stream`; `pnpm exec nx show projects` lists them.
-- The synth bundles the Lambda functions in Docker for arm64, so it needs Docker.
-- After changing the OpenAPI definition, regenerate and commit the generated types and models as
-  [packages/api/README.md](packages/api/README.md) describes. PR Build fails when they differ from the definition.
-- For Python, run `uv run ruff check` and `uv run ruff format` from `packages/smart-product-onboarding/` on the
-  files you changed. Older files still have findings; leave them for a change of their own.
-- Changes under `.github/`, `e2e/` or `notebooks/` also run CI checks (`.github/workflows/ci-checks.yml`):
-  actionlint, the CI helper script tests, and the e2e lint and offline test. Run its commands locally, plus
-  `python3 -m unittest discover -s .github/ai-review/tests` for the AI review scripts.
+- The synth bundles the Lambda functions in Docker.
+- After changing the OpenAPI definition, regenerate and commit the generated code as
+  [packages/api/README.md](packages/api/README.md) describes.
+- Changes under `.github/`, `e2e/` or `notebooks/` also run [CI checks](.github/workflows/ci-checks.yml); its steps
+  are the commands to run locally.
+- With AWS credentials for a sandbox account you can deploy your own stack (see Build and Deploy in the README)
+  and run the end-to-end tests against it ([e2e/README.md](e2e/README.md)). This is optional: the pull request
+  runs them for you.
 
-The end-to-end tests in `e2e/` need a deployed environment and AWS credentials; [e2e/README.md](e2e/README.md)
-shows how to run them against one. You do not need to run them before opening a pull request, because CI does.
+### What decides done
 
-### What CI does with a pull request
+Local checks are the first gate. A change is done when these checks pass on the pull request's latest commit:
 
-Local checks are the first gate, not the last. A change is ready for review only when these checks pass on the
-pull request's latest commit:
-
-| Check | Workflow | What it does |
-| --- | --- | --- |
-| `build` | PR Build (`pr-build.yml`) | Secret scan, generated-code drift, website and infra tests, lint, synth, and the branch environment's cloud assembly |
-| `Branch env: deploy + e2e` | Branch environment (`branch-env.yml`) | Deploys the PR as stack `pr-<n>-smart-product-onboarding`, configures it and runs the e2e suite |
-| `AI review: Claude Opus`, `AI review: GPT` | AI review (`ai-review.yml`) | Two independent AI reviews, each posting one PR comment |
-| `checks` | CI checks (`ci-checks.yml`) | Only for changes under `.github/`, `e2e/` or `notebooks/` |
-| `CodeQL` | GitHub code scanning | Static analysis |
-
-**Branch environment.** The branch environment starts after PR Build succeeds. A pull request from a branch in this
-repository, opened by someone with write permission, deploys automatically; the factory's account is one of them.
-For a fork, or an author without write permission, the check shows "A maintainer must start the branch
-environment". A maintainer reviews the code, then comments `/deploy-env <full 40-character head SHA>`; the deploy
-then waits for a reviewer in the `branch-env-approval` environment, because it runs the PR's template with account
-admin rights. A pull request that changes only `*.md` files or `documentation/**` passes the check without a deploy.
-The result also appears in a sticky PR comment. The environment is destroyed when the pull request closes
-(`branch-env-destroy.yml`).
-
-**AI review.** Both lanes run on every push to a same-repository pull request that is not a draft; Dependabot pull
-requests are skipped. For a fork, a maintainer comments `/ai-review` (or `/ai-review <head SHA>`). The checks are
-advisory: a lane that finds a blocking defect, or cannot finish, reports neutral rather than failed, so read the
-lane's comment whenever its check is not success. Fix real findings with a new commit, or reply on the pull request
-with the reason a finding does not hold. [.github/ai-review/README.md](.github/ai-review/README.md) explains how the
-lanes decide.
+- `build` ([PR Build](.github/workflows/pr-build.yml)): secret scan, generated-code drift, tests, lint and synth.
+- `Branch env: deploy + e2e` ([Branch environment](.github/workflows/branch-env.yml)): deploys the PR as its own
+  stack, `pr-<n>-smart-product-onboarding`, and runs the e2e suite. It starts after `build` succeeds. A
+  same-repository PR from someone with write permission deploys automatically; for other PRs a maintainer reviews
+  the code and comments `/deploy-env <full head SHA>`. A PR that changes only Markdown or `documentation/` passes
+  without a deploy. The environment is destroyed when the PR closes.
+- `AI review: Claude Opus` and `AI review: GPT` ([AI review](.github/ai-review/README.md)): two independent
+  reviews, each posting a PR comment. They skip drafts, and a maintainer starts them on fork PRs with
+  `/ai-review`. They are advisory, and a lane that finds a blocking defect or cannot finish reports neutral, so
+  read its comment unless the check is success. Fix real findings, or reply with the reason a finding does not
+  hold.
 
 ### Review and merge
 
-Every pull request to `main` needs an approving review from someone other than the last pusher, and a code owner's
-review for `.github/` and `packages/infra/src/ci/` (see [.github/CODEOWNERS](.github/CODEOWNERS)), because those
-paths control the CI's AWS access. A push after approval needs a fresh approval. Merges are squash or rebase. A
-person always approves and merges; agents, including the factory, open and update pull requests but never merge
-them or change repository settings.
+A person approves and merges every pull request. The approval must come from someone other than the last pusher,
+and changes to `.github/` or `packages/infra/src/ci/` also need a code owner (see
+[.github/CODEOWNERS](.github/CODEOWNERS)) because they control the CI's AWS access. Agents open and update pull
+requests but do not merge them or change repository settings.
 
 ## Finding contributions to work on
 
