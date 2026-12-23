@@ -4,9 +4,11 @@ Two advisory review lanes run on Amazon Bedrock: Claude Opus (`global.anthropic.
 GPT (`global.openai.gpt-6.2-sol`). Each lane works alone and never sees the other lane's output. It
 makes two model calls:
 
-1. **Discovery** lists candidate defects in the change.
-2. **Falsification** tries to disprove each candidate and keeps only those it can re-derive from
-   the code: a concrete trigger, the call path, and an observable wrong outcome.
+1. **Discovery** goes through every changed file and lists each candidate defect, without
+   filtering for confidence.
+2. **Falsification** tests each candidate and keeps only those it can derive from the code: a
+   concrete trigger in normal use, the call path, and an observable wrong outcome. It lists the
+   candidates it dropped, with the reason, under `Dropped:` in the comment.
 
 The verdict is `PASS` or `BLOCK`. A blocking item must have a `Trigger:`, an `Outcome:` and an
 `Anchor:` naming one of the rule classes in [`prompts/rubric.md`](prompts/rubric.md). A `BLOCK`
