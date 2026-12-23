@@ -75,7 +75,6 @@ jobs:
           gpc-key: ${{ vars.GPC_S3_KEY || 'category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json' }}
           owner: ${{ vars.OWNER_TAG }}
           purpose: ${{ vars.PURPOSE_TAG }}
-          review-date: ${{ vars.REVIEW_DATE_TAG }}
       - name: Summary
         env:
           API_URL: ${{ steps.env.outputs.api-url }}

@@ -34,9 +34,6 @@ inputs:
   purpose:
     description: purpose tag; empty adds none.
     default: ""
-  review-date:
-    description: pace:review-date tag; empty adds none.
-    default: ""
   model-tests:
     description: "true runs the e2e tests that call Amazon Bedrock."
     default: "true"
@@ -107,13 +104,11 @@ runs:
         PR: ${{ inputs.pr }}
         OWNER: ${{ inputs.owner }}
         PURPOSE: ${{ inputs.purpose }}
-        REVIEW_DATE: ${{ inputs.review-date }}
       run: |
         tags=(--tags "spo:env=$ENV_NAME")
-        if [ -n "$PR" ]; then tags+=(--tags "spo:pr=$PR" --tags "pace:lifecycle=ephemeral"); fi
+        if [ -n "$PR" ]; then tags+=(--tags "spo:pr=$PR"); fi
         if [ -n "$OWNER" ]; then tags+=(--tags "owner=$OWNER"); fi
         if [ -n "$PURPOSE" ]; then tags+=(--tags "purpose=$PURPOSE"); fi
-        if [ -n "$REVIEW_DATE" ]; then tags+=(--tags "pace:review-date=$REVIEW_DATE"); fi
         pnpm exec cdk deploy --app "$ASSEMBLY" "$STACK" "${tags[@]}" \
           --require-approval never --progress events --outputs-file "$RUNNER_TEMP/outputs.json"
         echo "api-url=$(jq -r --arg s "$STACK" '.[$s].ApiUrl' "$RUNNER_TEMP/outputs.json")" >> "$GITHUB_OUTPUT"
