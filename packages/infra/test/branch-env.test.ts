@@ -82,6 +82,16 @@ describe("branch environment pr-999999", () => {
     }
   });
 
+  test("AppConfig names carry the branch prefix, so they do not collide with the demo's", () => {
+    // The first branch deploy (pr-174) failed: AppConfig application names are unique per account.
+    template.hasResourceProperties("AWS::AppConfig::Application", {
+      Name: "pr-999999-SmartProductOnboarding",
+    });
+    template.hasResourceProperties("AWS::AppConfig::DeploymentStrategy", {
+      Name: "pr-999999-SmartProductOnboarding-instant",
+    });
+  });
+
   test("buckets are emptied and the log group is deleted with the stack", () => {
     const buckets = template.findResources("AWS::S3::Bucket");
     expect(Object.keys(buckets).length).toBe(4);
@@ -119,6 +129,15 @@ describe("branch environment pr-999999", () => {
 
 describe("demo environment", () => {
   const { template } = synth(undefined);
+
+  test("keeps its AppConfig names (renaming would replace the resources)", () => {
+    template.hasResourceProperties("AWS::AppConfig::Application", {
+      Name: "SmartProductOnboarding",
+    });
+    template.hasResourceProperties("AWS::AppConfig::DeploymentStrategy", {
+      Name: "SmartProductOnboarding-instant",
+    });
+  });
 
   test("keeps buckets and the access log group on destroy", () => {
     template.resourceCountIs("Custom::S3AutoDeleteObjects", 0);
