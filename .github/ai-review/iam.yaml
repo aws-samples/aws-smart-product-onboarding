@@ -95,5 +95,5 @@ Resources:
 
 Outputs:
   RoleArn:
-    Description: Store this in the repository variable AI_REVIEW_ROLE_ARN.
+    Description: Store this in the ai-review environment secret AI_REVIEW_ROLE_ARN.
     Value: !GetAtt ReviewRole.Arn
