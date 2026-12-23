@@ -2,12 +2,17 @@
 # shared word vectors table and runs the e2e tests.
 #
 # Triggers, both of which run this file from main, so a pull request cannot edit it:
-#   - workflow_run after "PR Build" succeeds on a same-repository PR. It deploys only when gate.py finds
-#     the PR author has write or admin permission (environment branch-env-auto, no reviewer).
+#   - workflow_run after "PR Build" succeeds on a PR. It deploys only when gate.py finds a same-repository
+#     PR whose author has write or admin permission (environment branch-env-auto, no reviewer).
 #   - workflow_dispatch with a PR number and the full head SHA, by a maintainer or by
 #     branch-env-command.yml (`/deploy-env <sha>`). An author without write permission, or a fork, gets
 #     environment branch-env-approval, which waits for a required reviewer. Approving deploys the PR's
 #     template with account-admin rights (see documentation/cicd-roles.md).
+#
+# Each run creates and updates ONE check run, "Branch env: deploy + e2e", on the PR head SHA (a ruleset requires
+# it): in_progress while it deploys, success or failure after e2e, action_required when a maintainer must start
+# it, and success with "No deployable change: only docs changed" for a PR that changes only *.md or
+# documentation/**. A new push has no check until its own run, so the requirement follows the head.
 #
 # No job here checks out or builds pull request code. PR Build (a pull_request workflow, with no
 # credentials and a PR-scoped cache) synthesizes the pr-<n> assembly and uploads it as the
@@ -43,15 +48,14 @@ jobs:
       github.ref == 'refs/heads/main' && (
         github.event_name == 'workflow_dispatch' || (
           github.event.workflow_run.event == 'pull_request' &&
-          github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.head_repository.full_name == github.repository))
+          github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: read
       contents: read
       pull-requests: read
-      statuses: write # the pending "branch-env / deploy+e2e" status on the PR head
+      checks: write # the "Branch env: deploy + e2e" check run on the PR head
     outputs:
       deploy: ${{ steps.decide.outputs.deploy }}
       pr: ${{ steps.gate.outputs.pr }}
@@ -75,12 +79,19 @@ jobs:
           IN_SHA: ${{ inputs.head-sha }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             pr=$IN_PR sha=$IN_SHA
           else
             sha=$RUN_SHA
             pr=$(jq -r --arg sha "$sha" '[.[] | select(.head.sha == $sha)][0].number // empty' <<<"$RUN_PRS")
+            if [ -z "$pr" ] && [[ "$HEAD_OWNER" =~ ^[A-Za-z0-9-]+$ ]]; then
+              # fork PRs are not listed in workflow_run.pull_requests; find the open PR for that head
+              pr=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH" \
+                --jq "[.[] | select(.head.sha == \"$sha\")][0].number // empty" || true)
+            fi
           fi
           # gate.py validates both values again; these checks only keep odd input out of the outputs.
           [[ "$pr" =~ ^[1-9][0-9]{0,6}$ ]] || pr=""
@@ -103,9 +114,17 @@ jobs:
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check whether only docs changed
+        id: docs
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          PR: ${{ steps.gate.outputs.pr }}
+        run: echo "only=$(python3 .github/scripts/pr-report.py docs-only --pr "$PR")" >> "$GITHUB_OUTPUT"
+
       - name: Decide
         id: decide
         env:
+          DOCS_ONLY: ${{ steps.docs.outputs.only }}
           OK: ${{ steps.gate.outputs.ok }}
           TRUSTED: ${{ steps.gate.outputs.trusted }}
           REASON: ${{ steps.gate.outputs.reason }}
@@ -114,7 +133,9 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           deploy=false
-          if [ "$OK" = true ] && { [ "$TRUSTED" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; }; then
+          if [ "$OK" = true ] && [ "$DOCS_ONLY" = true ]; then
+            echo "::notice::Only docs changed: no branch environment needed."
+          elif [ "$OK" = true ] && { [ "$TRUSTED" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; }; then
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
               # the newest successful PR Build run of exactly this head
               RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/pr-build.yml/runs?head_sha=$SHA&event=pull_request&status=success&per_page=1" \
@@ -133,23 +154,26 @@ jobs:
           fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
-      # The run is on main, so GitHub does not show it on the PR: say where it stands on the PR head.
-      - name: Show the run on the pull request
+      # The run is on main, so GitHub does not attach it to the PR: post the check run on the PR head.
+      - name: Post the check on the pull request
         if: steps.gate.outputs.ok == 'true'
         env:
           SHA: ${{ steps.gate.outputs.head_sha }}
+          DOCS_ONLY: ${{ steps.docs.outputs.only }}
           DEPLOY: ${{ steps.decide.outputs.deploy }}
           ENVIRONMENT: ${{ steps.gate.outputs.environment }}
           ENV_NAME: ${{ steps.decide.outputs.env-name }}
         run: |
-          if [ "$DEPLOY" != true ]; then
-            desc="Waiting for a maintainer: comment /deploy-env <full head sha> to deploy"
+          if [ "$DOCS_ONLY" = true ]; then
+            kind=docs-only
+          elif [ "$DEPLOY" != true ]; then
+            kind=refused
           elif [ "$ENVIRONMENT" = branch-env-approval ]; then
-            desc="Waiting for a maintainer to approve the deploy in branch-env-approval"
+            kind=approval
           else
-            desc="Deploying $ENV_NAME"
+            kind=deploying
           fi
-          python3 .github/scripts/pr-report.py status --sha "$SHA" --state pending --description "$desc"
+          python3 .github/scripts/pr-report.py check --sha "$SHA" --kind "$kind" --env "$ENV_NAME"
 
   deploy:
     needs: authorize
@@ -227,8 +251,8 @@ jobs:
             echo "It is destroyed when the PR closes, or by the reaper after 14 days."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Posts the result back to the PR: the final commit status and one sticky comment. No AWS credentials, no
-  # checkout of PR code; the only write permissions in this workflow outside the authorize status are here.
+  # Posts the result back to the PR: completes the check run and updates one sticky comment. No AWS credentials,
+  # no checkout of PR code; apart from authorize's check, the only write permissions in this workflow are here.
   report:
     needs: [authorize, deploy]
     if: always() && needs.authorize.outputs.deploy == 'true'
@@ -236,7 +260,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      statuses: write
+      checks: write
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -252,17 +276,18 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - name: Post the status and the PR comment
+      - name: Complete the check and update the PR comment
         run: |
           if [ "$DEPLOY_RESULT" = success ] && [ "$FRESH" != true ]; then
-            result=not-deployed state=error desc="Not deployed: the PR closed or its head moved on"
+            kind=not-deployed
           elif [ "$DEPLOY_RESULT" = success ]; then
-            result=success state=success desc="$ENV_NAME deployed; e2e ${PASSED:-0} passed, ${FAILED:-0} failed"
+            kind=success
           elif [ "$DEPLOY_RESULT" = cancelled ]; then
-            result=cancelled state=error desc="$ENV_NAME deploy cancelled"
+            kind=cancelled
           else
-            result=failure state=failure desc="$ENV_NAME deploy, configure or e2e failed"
+            kind=failure
           fi
-          python3 .github/scripts/pr-report.py status --sha "$SHA" --state "$state" --description "$desc"
-          python3 .github/scripts/pr-report.py comment --pr "$PR" --env "$ENV_NAME" --result "$result" \
+          python3 .github/scripts/pr-report.py check --sha "$SHA" --kind "$kind" --env "$ENV_NAME" \
+            --passed "$PASSED" --failed "$FAILED"
+          python3 .github/scripts/pr-report.py comment --pr "$PR" --env "$ENV_NAME" --kind "$kind" \
             --passed "$PASSED" --failed "$FAILED" --sha "$SHA"

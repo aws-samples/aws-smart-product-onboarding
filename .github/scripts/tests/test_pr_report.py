@@ -30,12 +30,15 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 class FakeGitHub:
-    def __init__(self, comments=()):
-        self.comments, self.calls = [list(comments)], []
+    """Answers GETs with `responses` in order (default: one comment listing); records every call."""
+
+    def __init__(self, comments=(), responses=None):
+        self.responses = list(responses) if responses is not None else [list(comments)]
+        self.calls = []
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
-        return self.comments.pop(0) if method == "GET" and self.comments else {}
+        return self.responses.pop(0) if method == "GET" and self.responses else {}
 
 
 class PrReportTests(unittest.TestCase):
@@ -49,28 +52,93 @@ class PrReportTests(unittest.TestCase):
             if v is not None:
                 os.environ[k] = v
 
-    def test_status_names_the_context_and_links_the_run(self):
-        gh = FakeGitHub()
-        pr_report.main(["status", "--sha", SHA, "--state", "pending", "--description", "Deploying pr-175"], call=gh)
-        method, path, body = gh.calls[0]
-        self.assertEqual((method, path), ("POST", f"/repos/{REPO}/statuses/{SHA}"))
-        self.assertEqual(body["context"], "branch-env / deploy+e2e")
-        self.assertEqual(body["target_url"], f"https://github.com/{REPO}/actions/runs/51389608980")
+    def check(self, *argv, existing=()):
+        gh = FakeGitHub(responses=[{"check_runs": list(existing)}])
+        rc = pr_report.main(["check", "--sha", SHA, *argv], call=gh)
+        return rc, gh
 
-    def test_status_refuses_bad_input(self):
+    def test_first_check_is_created_on_the_head_sha(self):
+        rc, gh = self.check("--kind", "deploying", "--env", "pr-175")
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            gh.calls[0][:2],
+            (
+                "GET",
+                f"/repos/{REPO}/commits/{SHA}/check-runs?check_name=Branch%20env%3A%20deploy%20%2B%20e2e&filter=latest",
+            ),
+        )
+        method, path, body = gh.calls[-1]
+        self.assertEqual((method, path), ("POST", f"/repos/{REPO}/check-runs"))
+        self.assertEqual(body["name"], "Branch env: deploy + e2e")
+        self.assertEqual((body["head_sha"], body["status"]), (SHA, "in_progress"))
+        self.assertNotIn("conclusion", body)
+        self.assertEqual(body["details_url"], f"https://github.com/{REPO}/actions/runs/51389608980")
+
+    def test_later_updates_patch_the_same_check(self):
+        ours = {"id": 77, "name": "Branch env: deploy + e2e", "app": {"slug": "github-actions"}}
+        _, gh = self.check("--kind", "success", "--env", "pr-175", "--passed", "13", "--failed", "0", existing=[ours])
+        method, path, body = gh.calls[-1]
+        self.assertEqual((method, path), ("PATCH", f"/repos/{REPO}/check-runs/77"))
+        self.assertEqual((body["status"], body["conclusion"]), ("completed", "success"))
+        self.assertIn("13 passed, 0 failed", body["output"]["summary"])
+        self.assertIn("`pr-175`", body["output"]["summary"])
+
+    def test_a_check_from_another_app_is_not_updated(self):
+        other = {"id": 5, "name": "Branch env: deploy + e2e", "app": {"slug": "some-other-app"}}
+        _, gh = self.check("--kind", "failure", "--env", "pr-175", existing=[other])
+        self.assertEqual(gh.calls[-1][0], "POST")
+
+    def test_conclusions(self):
+        expected = {
+            "refused": "action_required",
+            "docs-only": "success",
+            "success": "success",
+            "failure": "failure",
+            "cancelled": "cancelled",
+            "not-deployed": "cancelled",
+        }
+        for kind, conclusion in expected.items():
+            with self.subTest(kind=kind):
+                body = pr_report.check_payload(kind, "pr-1")
+                self.assertEqual((body["status"], body["conclusion"]), ("completed", conclusion))
+        self.assertIn("/deploy-env <full head sha>", pr_report.check_payload("refused")["output"]["summary"])
+        self.assertIn("Run workflow", pr_report.check_payload("refused")["output"]["summary"])
+        self.assertEqual(
+            pr_report.check_payload("docs-only")["output"]["title"], "No deployable change: only docs changed"
+        )
+        self.assertNotIn("conclusion", pr_report.check_payload("approval", "pr-1"))
+
+    def test_check_refuses_bad_input(self):
         for argv in (
-            ["--sha", "abc", "--state", "pending", "--description", "x"],
-            ["--sha", SHA, "--state", "done", "--description", "x"],
-            ["--sha", SHA, "--state", "failure", "--description", "role arn:aws:iam::123456789012:role/x\nmore"],
+            ["--sha", "abc"],
+            ["--kind", "done"],
+            ["--kind", "success", "--env", "arn:aws:iam::123456789012:x"],
         ):
             with self.subTest(argv=argv):
+                full = {"--sha": SHA, "--kind": "deploying", "--env": "pr-1"}
+                full.update(dict(zip(argv[::2], argv[1::2])))
                 gh = FakeGitHub()
-                self.assertEqual(pr_report.main(["status", *argv], call=gh), 1)
-                self.assertEqual(gh.calls, [])
+                self.assertEqual(pr_report.main(["check", *[x for kv in full.items() for x in kv]], call=gh), 1)
+                self.assertEqual([c for c in gh.calls if c[0] != "GET"], [])
+
+    def test_docs_only(self):
+        def files(*names, prev=None):
+            return [{"filename": n, **({"previous_filename": prev} if prev else {})} for n in names]
+
+        cases = [
+            (files("README.md", "documentation/cicd-roles.md", "packages/infra/README.md"), True),
+            (files("README.md", "packages/infra/src/main.ts"), False),
+            (files("documentation/diagrams/x.png"), True),
+            (files("docs.md", prev="src/app.py"), False),  # a rename out of code is a code change
+            ([], False),  # an empty PR is not "docs only"
+        ]
+        for listing, expected in cases:
+            with self.subTest(listing=listing):
+                self.assertIs(pr_report.docs_only(REPO, "1", FakeGitHub(responses=[listing])), expected)
 
     def test_comment_is_created_once_then_updated_in_place(self):
         gh = FakeGitHub(comments=[{"id": 9, "body": "unrelated", "user": {"login": "someone"}}])
-        argv = ["comment", "--pr", "175", "--env", "pr-175", "--result", "success", "--passed", "13", "--failed", "0"]
+        argv = ["comment", "--pr", "175", "--env", "pr-175", "--kind", "success", "--passed", "13", "--failed", "0"]
         pr_report.main(argv, call=gh)
         self.assertEqual(gh.calls[-1][:2], ("POST", f"/repos/{REPO}/issues/175/comments"))
         body = gh.calls[-1][2]["body"]
@@ -86,7 +154,7 @@ class PrReportTests(unittest.TestCase):
     def test_a_marker_from_someone_else_is_not_edited(self):
         forged = {"id": 7, "body": pr_report.MARKER, "user": {"login": "someone"}}
         gh = FakeGitHub(comments=[forged])
-        pr_report.main(["comment", "--pr", "175", "--env", "pr-175", "--result", "failure"], call=gh)
+        pr_report.main(["comment", "--pr", "175", "--env", "pr-175", "--kind", "failure"], call=gh)
         self.assertEqual(gh.calls[-1][0], "POST")
 
     def test_comment_without_counts_says_e2e_did_not_run(self):
@@ -95,7 +163,7 @@ class PrReportTests(unittest.TestCase):
         self.assertNotRegex(body, r"arn:aws|[0-9]{12}")
 
     def test_comment_refuses_bad_input(self):
-        for argv in (["--env", "demo", "--result", "success"], ["--env", "pr-1", "--result", "ok"]):
+        for argv in (["--env", "demo", "--kind", "success"], ["--env", "pr-1", "--kind", "ok"]):
             with self.subTest(argv=argv):
                 gh = FakeGitHub()
                 self.assertEqual(pr_report.main(["comment", "--pr", "1", *argv], call=gh), 1)
@@ -137,11 +205,12 @@ class BranchEnvPermissionTests(unittest.TestCase):
         self.assertEqual(perms["deploy"].get("id-token"), "write")
         for name, p in perms.items():
             if p.get("id-token") == "write":
-                # the job with AWS credentials cannot write to the PR or its statuses
-                self.assertNotIn(p.get("statuses"), {"write"}, name)
-                self.assertNotIn(p.get("pull-requests"), {"write"}, name)
-        self.assertEqual(perms["report"], {"contents": "read", "statuses": "write", "pull-requests": "write"})
-        self.assertEqual(perms["authorize"].get("statuses"), "write")
+                # the job with AWS credentials cannot write to the PR or its checks
+                for scope in ("checks", "statuses", "pull-requests"):
+                    self.assertNotEqual(p.get(scope), "write", f"{name}: {scope}")
+            self.assertNotEqual(p.get("statuses"), "write", name)  # the check run replaced the commit status
+        self.assertEqual(perms["report"], {"contents": "read", "checks": "write", "pull-requests": "write"})
+        self.assertEqual(perms["authorize"].get("checks"), "write")
         self.assertNotEqual(perms["authorize"].get("pull-requests"), "write")
         self.assertNotIn("id-token", perms["authorize"])
 
@@ -150,6 +219,40 @@ class BranchEnvPermissionTests(unittest.TestCase):
         self.assertEqual(deploy.count("      pull-requests: read\n"), 1)
         perms = permissions(deploy.replace("      pull-requests: read\n", "      pull-requests: write\n"))
         self.assertEqual(perms.get("pull-requests"), "write")  # so the least-privilege test would fail on it
+
+
+def pull_request_triggered(text: str) -> bool:
+    on = re.search(r"(?:^|\n)on:\n((?:  .*\n|\n)+)", text)
+    return bool(on and re.search(r"^  pull_request(_target)?:", on.group(1), re.MULTILINE))
+
+
+# The AI review lanes post their own "AI review: ..." checks from ai-review.yml, which GitHub runs only with a
+# read-only token for fork PRs; a same-repository author already has write access. Listed by name so any other
+# pull_request workflow that gains these scopes fails the test.
+CHECK_WRITERS_ALLOWED = {"ai-review.yml": {"checks"}}
+
+
+class NoPullRequestWorkflowWritesChecks(unittest.TestCase):
+    """A pull_request workflow must not be able to post (and so fake) the required branch env check."""
+
+    def test_no_pull_request_workflow_has_checks_or_statuses_write(self):
+        seen = []
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = path.read_text()
+            if not pull_request_triggered(text):
+                continue
+            seen.append(path.name)
+            for scope in ("checks", "statuses"):
+                if scope in CHECK_WRITERS_ALLOWED.get(path.name, set()):
+                    continue
+                self.assertNotRegex(text, rf"\n\s+{scope}: write", f"{path.name} grants {scope}: write")
+        self.assertIn("pr-build.yml", seen)  # positive control: the trigger detection found the PR workflows
+        self.assertNotIn("branch-env.yml", seen)  # it runs from main (workflow_run / workflow_dispatch)
+
+    def test_detection_catches_a_pull_request_workflow_writing_checks(self):
+        fake = "on:\n  pull_request:\n    types: [opened]\n\njobs:\n  x:\n    permissions:\n      checks: write\n"
+        self.assertTrue(pull_request_triggered(fake))
+        self.assertRegex(fake, r"\n\s+checks: write")
 
 
 if __name__ == "__main__":

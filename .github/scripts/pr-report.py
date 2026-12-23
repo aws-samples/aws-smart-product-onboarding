@@ -1,13 +1,15 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""Show a branch environment run on its pull request: a commit status and one sticky comment.
+"""Show a branch environment run on its pull request: one check run, and one sticky comment with the result.
 
-branch-env.yml runs from the default branch (workflow_run, workflow_dispatch), so GitHub does not attach the run to
-the PR's checks. This posts the result back. It reads only the GitHub API and builds every message from validated
-literals, numbers and the run URL; nothing AWS returned is echoed, so no account ID or ARN can reach the PR.
+branch-env.yml runs from the default branch (workflow_run, workflow_dispatch), so GitHub does not attach its jobs to
+the PR's checks. This creates the check run "Branch env: deploy + e2e" on the PR head SHA and updates it in place;
+a ruleset can require it. Every title, summary and comment is built here from validated literals, numbers and the
+run URL, so nothing AWS returned (no account ID or ARN) reaches the PR.
 
-usage: pr-report.py status  --sha 40HEX --state pending|success|failure|error --description TEXT
-       pr-report.py comment --pr N --env pr-N --result RESULT [--passed N] [--failed N] [--sha 40HEX]
+usage: pr-report.py check   --sha 40HEX --kind KIND [--env pr-N] [--passed N] [--failed N]
+       pr-report.py comment --pr N --env pr-N --kind RESULT [--passed N] [--failed N] [--sha 40HEX]
+       pr-report.py docs-only --pr N        prints true when every changed file is *.md or under documentation/
        (reads GH_TOKEN, GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID)
 """
 
@@ -16,21 +18,38 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 
 API = os.getenv("GITHUB_API_URL", "https://api.github.com")
-CONTEXT = "branch-env / deploy+e2e"
+CHECK_NAME = "Branch env: deploy + e2e"
+ACTIONS_APP = "github-actions"
 MARKER = "<!-- branch-env-report -->"
-STATES = {"pending", "success", "failure", "error"}
-RESULTS = {
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ENV_RE = re.compile(r"^pr-[1-9][0-9]{0,6}$")
+PR_RE = re.compile(r"^[1-9][0-9]{0,6}$")
+REFUSED_SUMMARY = (
+    "This PR's author is not trusted for an automatic deploy (a fork, or no write permission). A maintainer must "
+    "comment `/deploy-env <full head sha>` on the PR, or use **Run workflow** on the Branch environment workflow "
+    "with the PR number and head SHA. Until then this required check stays unsatisfied."
+)
+# kind -> (status, conclusion, title); {env} is filled in
+KINDS = {
+    "deploying": ("in_progress", None, "Deploying {env}"),
+    "approval": ("in_progress", None, "Waiting for a maintainer to approve the deploy of {env} in branch-env-approval"),
+    "refused": ("completed", "action_required", "A maintainer must start the branch environment"),
+    "docs-only": ("completed", "success", "No deployable change: only docs changed"),
+    "success": ("completed", "success", "{env} deployed, configured and tested"),
+    "failure": ("completed", "failure", "{env} deploy, configure or e2e failed"),
+    "cancelled": ("completed", "cancelled", "{env} deploy cancelled"),
+    "not-deployed": ("completed", "cancelled", "Not deployed: the PR closed or its head moved on"),
+}
+COMMENT_RESULTS = {
     "success": "✅ deployed, configured and tested",
     "failure": "❌ failed",
     "cancelled": "⚪ cancelled",
     "not-deployed": "⚪ not deployed: the PR closed or its head moved on",
 }
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-ENV_RE = re.compile(r"^pr-[1-9][0-9]{0,6}$")
-SAFE_TEXT = re.compile(r"^[A-Za-z0-9 .,:;/()<>+_'-]{1,140}$")
 
 
 def gh(method: str, path: str, body=None):
@@ -58,35 +77,66 @@ def run_url() -> str:
     return f"{server}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}"
 
 
-def set_status(repo: str, sha: str, state: str, description: str, call=gh) -> dict:
+def e2e_line(passed: str, failed: str) -> str:
+    if passed.isdigit() or failed.isdigit():
+        return f"e2e: {int(passed or 0)} passed, {int(failed or 0)} failed."
+    return "e2e: did not run."
+
+
+def check_payload(kind: str, env: str = "", passed: str = "", failed: str = "") -> dict:
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {sorted(KINDS)}")
+    status, conclusion, title = KINDS[kind]
+    if "{env}" in title and not ENV_RE.match(env or ""):
+        raise ValueError("env must look like pr-<n>")
+    title = title.format(env=env)
+    if kind == "refused":
+        summary = REFUSED_SUMMARY
+    elif kind == "docs-only":
+        summary = "Every changed file is Markdown or under `documentation/`, so there is nothing to deploy."
+    elif conclusion is None:
+        summary = f"Environment `{env}`. Follow the run for progress."
+    else:
+        summary = f"Environment `{env}`. {e2e_line(passed, failed)}"
+    summary += f"\n\n[Run]({run_url()})"
+    body = {
+        "name": CHECK_NAME,
+        "status": status,
+        "details_url": run_url(),
+        "output": {"title": title, "summary": summary},
+    }
+    if conclusion:
+        body["conclusion"] = conclusion
+    return body
+
+
+def post_check(repo: str, sha: str, body: dict, call=gh) -> dict:
+    """Create the check run on this SHA, or update the one this workflow already created there."""
     if not SHA_RE.match(sha or ""):
         raise ValueError("sha must be 40 lowercase hex characters")
-    if state not in STATES:
-        raise ValueError(f"state must be one of {sorted(STATES)}")
-    if not SAFE_TEXT.match(description or ""):
-        raise ValueError("description must be short plain text")
-    body = {"state": state, "context": CONTEXT, "description": description, "target_url": run_url()}
-    return call("POST", f"/repos/{repo}/statuses/{sha}", body)
+    name = urllib.parse.quote(CHECK_NAME)
+    runs = call("GET", f"/repos/{repo}/commits/{sha}/check-runs?check_name={name}&filter=latest").get("check_runs", [])
+    ours = [r for r in runs if (r.get("app") or {}).get("slug") == ACTIONS_APP and r.get("name") == CHECK_NAME]
+    if ours:
+        return call("PATCH", f"/repos/{repo}/check-runs/{int(ours[0]['id'])}", body)
+    return call("POST", f"/repos/{repo}/check-runs", {**body, "head_sha": sha})
 
 
-def comment_body(env: str, result: str, passed: str = "", failed: str = "", sha: str = "") -> str:
+def comment_body(env: str, kind: str, passed: str = "", failed: str = "", sha: str = "") -> str:
     if not ENV_RE.match(env or ""):
         raise ValueError("env must look like pr-<n>")
-    if result not in RESULTS:
-        raise ValueError(f"result must be one of {sorted(RESULTS)}")
-    lines = [MARKER, f"### Branch environment `{env}`: {RESULTS[result]}", ""]
+    if kind not in COMMENT_RESULTS:
+        raise ValueError(f"result must be one of {sorted(COMMENT_RESULTS)}")
+    lines = [MARKER, f"### Branch environment `{env}`: {COMMENT_RESULTS[kind]}", ""]
     if SHA_RE.match(sha or ""):
         lines.append(f"Commit `{sha}`.")
-    if passed.isdigit() or failed.isdigit():
-        lines.append(f"e2e: {int(passed or 0)} passed, {int(failed or 0)} failed.")
-    else:
-        lines.append("e2e: did not run.")
-    lines += [f"[Run]({run_url()})", "", "_This comment is updated in place on each branch environment run._"]
+    lines += [e2e_line(passed, failed), f"[Run]({run_url()})", ""]
+    lines.append("_This comment is updated in place on each branch environment run._")
     return "\n".join(lines)
 
 
 def upsert_comment(repo: str, pr: str, body: str, call=gh) -> dict:
-    if not re.fullmatch(r"[1-9][0-9]{0,6}", str(pr)):
+    if not PR_RE.match(str(pr)):
         raise ValueError("invalid PR number")
     page = 1
     while True:
@@ -99,31 +149,55 @@ def upsert_comment(repo: str, pr: str, body: str, call=gh) -> dict:
         page += 1
 
 
+def is_docs(path: str) -> bool:
+    return path.endswith(".md") or path.startswith("documentation/")
+
+
+def docs_only(repo: str, pr: str, call=gh) -> bool:
+    """True when the PR changes at least one file and every changed file (old and new name) is documentation."""
+    if not PR_RE.match(str(pr)):
+        raise ValueError("invalid PR number")
+    paths, page = [], 1
+    while True:
+        files = call("GET", f"/repos/{repo}/pulls/{pr}/files?per_page=100&page={page}")
+        for f in files:
+            paths += [f["filename"]] + ([f["previous_filename"]] if f.get("previous_filename") else [])
+        if len(files) < 100:
+            break
+        page += 1
+    return bool(paths) and all(is_docs(p) for p in paths)
+
+
 def main(argv=None, call=gh) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("status")
-    s.add_argument("--sha", required=True)
-    s.add_argument("--state", required=True)
-    s.add_argument("--description", required=True)
-    c = sub.add_parser("comment")
-    c.add_argument("--pr", required=True)
-    c.add_argument("--env", required=True)
-    c.add_argument("--result", required=True)
-    c.add_argument("--passed", default="")
-    c.add_argument("--failed", default="")
-    c.add_argument("--sha", default="")
+    c = sub.add_parser("check")
+    c.add_argument("--sha", required=True)
+    c.add_argument("--kind", required=True)
+    for p in (c, m := sub.add_parser("comment")):
+        p.add_argument("--env", default="")
+        p.add_argument("--passed", default="")
+        p.add_argument("--failed", default="")
+    m.add_argument("--pr", required=True)
+    m.add_argument("--kind", required=True)
+    m.add_argument("--sha", default="")
+    d = sub.add_parser("docs-only")
+    d.add_argument("--pr", required=True)
     args = ap.parse_args(argv)
     repo = os.environ["GITHUB_REPOSITORY"]
     try:
-        if args.cmd == "status":
-            set_status(repo, args.sha, args.state, args.description, call)
+        if args.cmd == "check":
+            post_check(repo, args.sha, check_payload(args.kind, args.env, args.passed, args.failed), call)
+        elif args.cmd == "comment":
+            body = comment_body(args.env, args.kind, args.passed, args.failed, args.sha)
+            upsert_comment(repo, args.pr, body, call)
         else:
-            upsert_comment(repo, args.pr, comment_body(args.env, args.result, args.passed, args.failed, args.sha), call)
+            print("true" if docs_only(repo, args.pr, call) else "false")
+            return 0
     except ValueError as e:
         print(f"pr-report: refused: {e}", file=sys.stderr)
         return 1
-    print(f"pr-report: {args.cmd} posted")
+    print(f"pr-report: {args.cmd} posted", file=sys.stderr)
     return 0
 
 
