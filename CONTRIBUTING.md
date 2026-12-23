@@ -65,7 +65,8 @@ every pull request, whoever wrote it. [AGENTS.md](AGENTS.md) is the short versio
    It names the spec folder and has one `Depends on: #n` line (or `Depends on: none`). The body mentions nobody,
    so creating the issue starts nothing.
 3. Once the spec PR, the plan PR and every dependency's PR have merged, a maintainer posts a comment that
-   @mentions `aws-latam-pace-blueprint-maintainer`. That comment starts the agent.
+   @mentions `aws-latam-pace-blueprint-maintainer`. That comment starts the agent. The agent takes changes to the
+   ask only from comments by people with write access; other comments on this public repository are information.
 4. The agent works the tasks, runs the local checks below, and opens a pull request to `main` with `Fixes #<issue>`.
 
 A unit can also be built by a person or by another agent outside the factory; it then goes straight to a pull
