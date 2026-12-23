@@ -15,7 +15,7 @@ inputs:
     description: Stack to deploy (smart-product-onboarding or pr-<n>-smart-product-onboarding).
     required: true
   env-name:
-    description: Value of the spo:env tag (demo or pr-<n>).
+    description: Value of the cicd:env tag (demo or pr-<n>).
     required: true
   pr:
     description: PR number for a branch environment; empty for the demo.
@@ -105,8 +105,8 @@ runs:
         OWNER: ${{ inputs.owner }}
         PURPOSE: ${{ inputs.purpose }}
       run: |
-        tags=(--tags "spo:env=$ENV_NAME")
-        if [ -n "$PR" ]; then tags+=(--tags "spo:pr=$PR"); fi
+        tags=(--tags "cicd:repo=$GITHUB_REPOSITORY" --tags "cicd:env=$ENV_NAME")
+        if [ -n "$PR" ]; then tags+=(--tags "cicd:pr=$PR"); fi
         if [ -n "$OWNER" ]; then tags+=(--tags "owner=$OWNER"); fi
         if [ -n "$PURPOSE" ]; then tags+=(--tags "purpose=$PURPOSE"); fi
         pnpm exec cdk deploy --app "$ASSEMBLY" "$STACK" "${tags[@]}" \

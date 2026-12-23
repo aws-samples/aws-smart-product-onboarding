@@ -2,7 +2,7 @@
 #
 #   - workflow_run after "Branch environment closed notice" completes. That run is untrusted, so its PR
 #     number is only data: it must be a plain integer, and reap.py --pr refuses unless that PR is closed
-#     and the stack's spo:env/spo:pr tags match its name.
+#     the stack's cicd:env/cicd:pr tags match its name, and its cicd:repo tag is this repository.
 #   - workflow_dispatch with a PR number, for a maintainer to retry.
 # It runs from main, checks out main only, and never runs PR code. The 2-hourly reaper is the backstop.
 name: Branch environment destroy
@@ -83,4 +83,4 @@ jobs:
       # reap.py --pr keeps an open PR's environment and deletes the stack and its CategorizationConfig
       # parameter only when the round-trip tag guard passes.
       - name: Destroy the environment
-        run: python3 .github/scripts/reap.py --armed --pr "$PR"
+        run: python3 .github/scripts/reap.py --armed --pr "$PR" --repo "$GITHUB_REPOSITORY"

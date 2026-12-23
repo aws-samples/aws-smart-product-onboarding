@@ -2,9 +2,10 @@
 #
 # Plan-only until the repository variable BRANCH_ENV_REAPER_ARMED is `true`: arm it after watching a few
 # plan-only runs list exactly what you expect. reap.py considers only stacks named
-# pr-<n>-smart-product-onboarding with matching spo:env/spo:pr tags, so the demo and the CI identity stack
-# are never candidates, and it acts on nothing when there are more than REAP_MAX (5) candidates.
-# Deploys refuse a new environment once 20 exist (capacity.py). This workflow never deploys.
+# pr-<n>-smart-product-onboarding whose cicd:env/cicd:pr tags match the name and whose cicd:repo tag is this
+# repository, so the demo, the CI identity stack and other repositories' stacks are never candidates. It acts
+# on nothing when there are more than REAP_MAX (5) candidates. Deploys refuse a new environment once 20
+# cicd:env=pr-* stacks exist in the account, from any repository (capacity.py). This workflow never deploys.
 name: Branch environment reaper
 
 on:
@@ -50,7 +51,7 @@ jobs:
         run: |
           if [ "$ARMED" = true ]; then mode=--armed; else mode=--plan-only; fi
           rc=0
-          python3 .github/scripts/reap.py "$mode" > "$RUNNER_TEMP/reap.log" 2>&1 || rc=$?
+          python3 .github/scripts/reap.py "$mode" --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/reap.log" 2>&1 || rc=$?
           cat "$RUNNER_TEMP/reap.log"
           { echo "### Branch environment reaper ($mode)"; echo '```'; cat "$RUNNER_TEMP/reap.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
