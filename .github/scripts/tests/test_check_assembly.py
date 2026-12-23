@@ -19,8 +19,32 @@ spec.loader.exec_module(check_assembly)
 STACK = "pr-7-smart-product-onboarding"
 
 
-def write_assembly(root: pathlib.Path, files=None, images=None, artifacts=None):
+def role(principal):
+    return {
+        "Type": "AWS::IAM::Role",
+        "Properties": {
+            "AssumeRolePolicyDocument": {
+                "Statement": [{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": principal}]
+            }
+        },
+    }
+
+
+# The shapes CDK synthesizes: a service principal, and the stack's own account root via Fn::Join.
+OWN_ACCOUNT_ROOT = {"Fn::Join": ["", ["arn:", {"Ref": "AWS::Partition"}, ":iam::", {"Ref": "AWS::AccountId"}, ":root"]]}
+PLAIN_RESOURCES = {
+    "Fn": {"Type": "AWS::Lambda::Function"},
+    "FnRole": role({"Service": "lambda.amazonaws.com"}),
+    "AdminRole": role({"AWS": OWN_ACCOUNT_ROOT}),
+    "SubRole": role({"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}}),
+    "PeerRole": role({"AWS": {"Fn::GetAtt": ["FnRole", "Arn"]}}),
+}
+
+
+def write_assembly(root: pathlib.Path, files=None, images=None, artifacts=None, resources=None):
     """A minimal assembly shaped like `cdk synth` output: one stack, one asset manifest, a tree."""
+    template = {"Resources": PLAIN_RESOURCES if resources is None else resources}
+    (root / f"{STACK}.template.json").write_text(json.dumps(template))
     (root / "asset.abc").mkdir()
     (root / "asset.abc" / "index.py").write_text("x = 1\n")
     (root / "asset.img").mkdir()
@@ -125,6 +149,71 @@ class CheckAssemblyTest(unittest.TestCase):
         os.symlink("/etc/hostname", self.root / "asset.abc" / "outside")
         p = check_assembly.check(self.root, STACK)
         self.assertTrue(any("symbolic links leave" in m and "outside" in m for m in p), p)
+
+    def test_refused_resource_types(self):
+        for kind in ("AWS::IAM::User", "AWS::IAM::AccessKey", "AWS::IAM::OIDCProvider", "AWS::CloudFormation::Stack"):
+            with self.subTest(kind=kind):
+                self.fresh()
+                p = self.problems(resources={**PLAIN_RESOURCES, "Bad": {"Type": kind}})
+                self.assertEqual(p, [f"template: Bad: resource type {kind} is not allowed"])
+
+    def test_trust_in_another_account_is_refused(self):
+        other = "111111111111"
+        cases = {
+            "literal arn": f"arn:aws:iam::{other}:root",
+            "bare id": other,
+            "join": {"Fn::Join": ["", ["arn:", {"Ref": "AWS::Partition"}, f":iam::{other}:root"]]},
+            "sub": {"Fn::Sub": f"arn:${{AWS::Partition}}:iam::{other}:root"},
+            "list": [OWN_ACCOUNT_ROOT, f"arn:aws:iam::{other}:role/x"],
+            "any": "*",
+        }
+        for label, principal in cases.items():
+            with self.subTest(label):
+                self.fresh()
+                p = self.problems(resources={**PLAIN_RESOURCES, "Bad": role({"AWS": principal})})
+                self.assertTrue(p and all(m.startswith("template: Bad: trust policy") for m in p), p)
+
+    def test_trust_through_a_parameter_cannot_be_checked(self):
+        for principal in ({"Ref": "TrustedAccount"}, {"Fn::Sub": "arn:aws:iam::${TrustedAccount}:root"}):
+            with self.subTest(principal=principal):
+                self.fresh()
+                p = self.problems(resources={**PLAIN_RESOURCES, "Bad": role({"AWS": principal})})
+                self.assertTrue(any("cannot be checked" in m for m in p), p)
+
+    def test_bare_star_principal_is_refused(self):
+        p = self.problems(resources={**PLAIN_RESOURCES, "Bad": role("*")})
+        self.assertEqual(p, ["template: Bad: trust policy allows principal '*'"])
+
+    def test_target_account_literal_is_allowed_only_when_named(self):
+        target = "555555555555"
+        write_assembly(self.root, resources={**PLAIN_RESOURCES, "R": role({"AWS": f"arn:aws:iam::{target}:root"})})
+        self.assertEqual(check_assembly.check(self.root, STACK, account=target), [])
+        self.assertTrue(check_assembly.check(self.root, STACK))  # no --account: any literal account is refused
+
+    def test_mutations_template_checks_are_load_bearing(self):
+        src = (SCRIPTS / "check-assembly.py").read_text()
+
+        def mutant(old, new):
+            assert src.count(old) == 1, f"mutation anchor {old!r} occurs {src.count(old)} times"
+            mod = type(sys)("mutant_check_assembly")
+            exec(compile(src.replace(old, new), "check-assembly.py", "exec"), mod.__dict__)  # noqa: S102 - mutation test
+            return mod
+
+        bad_user = {**PLAIN_RESOURCES, "Bad": {"Type": "AWS::IAM::User"}}
+        bad_trust = {**PLAIN_RESOURCES, "Bad": role({"AWS": "arn:aws:iam::111111111111:root"})}
+        for (old, new), resources in (
+            (("        if kind in REFUSED_RESOURCE_TYPES:", "        if False:"), bad_user),
+            (
+                ('return [f"AWS principal names account {a}"', 'return [] and [f"AWS principal names account {a}"'),
+                bad_trust,
+            ),
+            (("problems += check_template(", "[] and check_template("), bad_user),
+        ):
+            with self.subTest(old=old):
+                self.fresh()
+                write_assembly(self.root, resources=resources)
+                self.assertTrue(check_assembly.check(self.root, STACK), "positive control: the original refuses")
+                self.assertEqual(mutant(old, new).check(self.root, STACK), [], f"mutant {old!r} still refused")
 
     def test_unreadable_assembly_is_refused(self):
         self.assertEqual(check_assembly.main(["--assembly", str(self.root / "missing"), "--stack", STACK]), 1)
