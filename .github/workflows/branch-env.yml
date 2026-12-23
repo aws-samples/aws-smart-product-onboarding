@@ -51,6 +51,7 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
+      statuses: write # the pending "branch-env / deploy+e2e" status on the PR head
     outputs:
       deploy: ${{ steps.decide.outputs.deploy }}
       pr: ${{ steps.gate.outputs.pr }}
@@ -132,6 +133,24 @@ jobs:
           fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
+      # The run is on main, so GitHub does not show it on the PR: say where it stands on the PR head.
+      - name: Show the run on the pull request
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          SHA: ${{ steps.gate.outputs.head_sha }}
+          DEPLOY: ${{ steps.decide.outputs.deploy }}
+          ENVIRONMENT: ${{ steps.gate.outputs.environment }}
+          ENV_NAME: ${{ steps.decide.outputs.env-name }}
+        run: |
+          if [ "$DEPLOY" != true ]; then
+            desc="Waiting for a maintainer: comment /deploy-env <full head sha> to deploy"
+          elif [ "$ENVIRONMENT" = branch-env-approval ]; then
+            desc="Waiting for a maintainer to approve the deploy in branch-env-approval"
+          else
+            desc="Deploying $ENV_NAME"
+          fi
+          python3 .github/scripts/pr-report.py status --sha "$SHA" --state pending --description "$desc"
+
   deploy:
     needs: authorize
     if: needs.authorize.outputs.deploy == 'true'
@@ -146,6 +165,10 @@ jobs:
       contents: read
       id-token: write
       pull-requests: read
+    outputs:
+      fresh: ${{ steps.fresh.outputs.ok }}
+      e2e-passed: ${{ steps.env.outputs.e2e-passed }}
+      e2e-failed: ${{ steps.env.outputs.e2e-failed }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -203,3 +226,43 @@ jobs:
             echo "Stack \`$STACK\` at \`$SHA\`. API: $API_URL"
             echo "It is destroyed when the PR closes, or by the reaper after 14 days."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Posts the result back to the PR: the final commit status and one sticky comment. No AWS credentials, no
+  # checkout of PR code; the only write permissions in this workflow outside the authorize status are here.
+  report:
+    needs: [authorize, deploy]
+    if: always() && needs.authorize.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ needs.authorize.outputs.pr }}
+      SHA: ${{ needs.authorize.outputs.head-sha }}
+      ENV_NAME: ${{ needs.authorize.outputs.env-name }}
+      DEPLOY_RESULT: ${{ needs.deploy.result }}
+      FRESH: ${{ needs.deploy.outputs.fresh }}
+      PASSED: ${{ needs.deploy.outputs.e2e-passed }}
+      FAILED: ${{ needs.deploy.outputs.e2e-failed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Post the status and the PR comment
+        run: |
+          if [ "$DEPLOY_RESULT" = success ] && [ "$FRESH" != true ]; then
+            result=not-deployed state=error desc="Not deployed: the PR closed or its head moved on"
+          elif [ "$DEPLOY_RESULT" = success ]; then
+            result=success state=success desc="$ENV_NAME deployed; e2e ${PASSED:-0} passed, ${FAILED:-0} failed"
+          elif [ "$DEPLOY_RESULT" = cancelled ]; then
+            result=cancelled state=error desc="$ENV_NAME deploy cancelled"
+          else
+            result=failure state=failure desc="$ENV_NAME deploy, configure or e2e failed"
+          fi
+          python3 .github/scripts/pr-report.py status --sha "$SHA" --state "$state" --description "$desc"
+          python3 .github/scripts/pr-report.py comment --pr "$PR" --env "$ENV_NAME" --result "$result" \
+            --passed "$PASSED" --failed "$FAILED" --sha "$SHA"
