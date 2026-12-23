@@ -38,6 +38,32 @@ PLAIN_RESOURCES = {
     "AdminRole": role({"AWS": OWN_ACCOUNT_ROOT}),
     "SubRole": role({"AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"}}),
     "PeerRole": role({"AWS": {"Fn::GetAtt": ["FnRole", "Arn"]}}),
+    # The app's Cognito identity pool role, as CDK synthesizes it: pinned to the pool in this stack.
+    "IdentityPool": {"Type": "AWS::Cognito::IdentityPool"},
+    "AuthRole": role({"Federated": "cognito-identity.amazonaws.com"}),
+}
+PLAIN_RESOURCES["AuthRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]["Condition"] = {
+    "StringEquals": {"cognito-identity.amazonaws.com:aud": {"Ref": "IdentityPool"}},
+    "ForAnyValue:StringLike": {"cognito-identity.amazonaws.com:amr": "authenticated"},
+}
+
+REPO = "aws-samples/aws-smart-product-onboarding"
+REPO_ID = "900500162"
+GITHUB_PROVIDER = {"Fn::Join": ["", ["arn:aws:iam::", {"Ref": "AWS::AccountId"}, ":oidc-provider/x"]]}
+
+
+def github_role(condition):
+    r = role({"Federated": GITHUB_PROVIDER})
+    r["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]["Condition"] = condition
+    return r
+
+
+PINNED = {
+    "StringEquals": {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+        "token.actions.githubusercontent.com:sub": f"repo:{REPO}:environment:demo",
+        "token.actions.githubusercontent.com:repository_id": REPO_ID,
+    }
 }
 
 
@@ -190,6 +216,58 @@ class CheckAssemblyTest(unittest.TestCase):
         self.assertEqual(check_assembly.check(self.root, STACK, account=target), [])
         self.assertTrue(check_assembly.check(self.root, STACK))  # no --account: any literal account is refused
 
+    def federated(self, resource, pins=True):
+        self.fresh()
+        write_assembly(self.root, resources={**PLAIN_RESOURCES, "Bad": resource})
+        return check_assembly.check(
+            self.root, STACK, repo=REPO if pins else None, repository_id=REPO_ID if pins else None
+        )
+
+    def test_github_trust_pinned_to_this_repository_passes(self):
+        # positive control for the refusals below
+        self.assertEqual(self.federated(github_role(PINNED)), [])
+        like = {
+            "StringEquals": {"token.actions.githubusercontent.com:repository_id": REPO_ID},
+            "StringLike": {"token.actions.githubusercontent.com:sub": f"repo:{REPO}:*"},
+        }
+        self.assertEqual(self.federated(github_role(like)), [])
+
+    def test_unpinned_github_trust_is_refused(self):
+        eq = PINNED["StringEquals"]
+        sub, rid = "token.actions.githubusercontent.com:sub", "token.actions.githubusercontent.com:repository_id"
+        cases = {
+            "another repository": {"StringLike": {sub: "repo:someone-else/*"}, "StringEquals": {rid: REPO_ID}},
+            "name-prefix trick": {"StringLike": {sub: f"repo:{REPO}-evil:*"}, "StringEquals": {rid: REPO_ID}},
+            "one sub of two is foreign": {"StringEquals": {**eq, sub: [eq[sub], "repo:someone-else/x:ref:main"]}},
+            "no sub": {"StringEquals": {rid: REPO_ID}},
+            "no repository_id": {"StringEquals": {sub: eq[sub]}},
+            "wrong repository_id": {"StringEquals": {**eq, rid: "1"}},
+            "no condition": {},
+        }
+        for label, condition in cases.items():
+            with self.subTest(label):
+                p = self.federated(github_role(condition))
+                self.assertTrue(p and all(m.startswith("template: Bad: trust policy Federated") for m in p), p)
+
+    def test_federated_trust_is_refused_without_the_pins(self):
+        p = self.federated(github_role(PINNED), pins=False)
+        self.assertTrue(any("--repo and --repository-id are not set" in m for m in p), p)
+
+    def test_public_identity_provider_is_refused(self):
+        p = self.federated(role({"Federated": "accounts.google.com"}))
+        self.assertTrue(p, "a public web identity provider must not pass")
+
+    def test_cognito_trust_must_name_a_pool_in_this_stack(self):
+        for aud in ("us-east-1:00000000-0000-0000-0000-000000000000", None, {"Ref": "SomeParameter"}):
+            with self.subTest(aud=aud):
+                r = role({"Federated": "cognito-identity.amazonaws.com"})
+                if aud is not None:
+                    r["Properties"]["AssumeRolePolicyDocument"]["Statement"][0]["Condition"] = {
+                        "StringEquals": {"cognito-identity.amazonaws.com:aud": aud}
+                    }
+                p = self.federated(r)
+                self.assertTrue(any("identity pool in this stack" in m for m in p), p)
+
     def test_mutations_template_checks_are_load_bearing(self):
         src = (SCRIPTS / "check-assembly.py").read_text()
 
@@ -208,12 +286,49 @@ class CheckAssemblyTest(unittest.TestCase):
                 bad_trust,
             ),
             (("problems += check_template(", "[] and check_template("), bad_user),
+            (
+                ("found += _federated_problems(", "found += [] and _federated_problems("),
+                {
+                    **PLAIN_RESOURCES,
+                    "Bad": github_role({"StringLike": {"token.actions.githubusercontent.com:sub": "repo:x/*"}}),
+                },
+            ),
+            (
+                ('v.startswith(f"repo:{repo}:")', 'v.startswith("repo:")'),
+                {
+                    **PLAIN_RESOURCES,
+                    "Bad": github_role(
+                        {
+                            "StringEquals": {
+                                "token.actions.githubusercontent.com:sub": "repo:someone-else/x:ref:refs/heads/main",
+                                "token.actions.githubusercontent.com:repository_id": REPO_ID,
+                            }
+                        }
+                    ),
+                },
+            ),
+            (
+                ("!= repository_id:", "!= repository_id and False:"),
+                {
+                    **PLAIN_RESOURCES,
+                    "Bad": github_role(
+                        {
+                            "StringEquals": {
+                                "token.actions.githubusercontent.com:sub": f"repo:{REPO}:ref:refs/heads/main"
+                            }
+                        }
+                    ),
+                },
+            ),
         ):
             with self.subTest(old=old):
                 self.fresh()
                 write_assembly(self.root, resources=resources)
-                self.assertTrue(check_assembly.check(self.root, STACK), "positive control: the original refuses")
-                self.assertEqual(mutant(old, new).check(self.root, STACK), [], f"mutant {old!r} still refused")
+                pins = {"repo": REPO, "repository_id": REPO_ID}
+                self.assertTrue(
+                    check_assembly.check(self.root, STACK, **pins), "positive control: the original refuses"
+                )
+                self.assertEqual(mutant(old, new).check(self.root, STACK, **pins), [], f"mutant {old!r} still refused")
 
     def test_unreadable_assembly_is_refused(self):
         self.assertEqual(check_assembly.main(["--assembly", str(self.root / "missing"), "--stack", STACK]), 1)

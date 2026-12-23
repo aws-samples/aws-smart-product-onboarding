@@ -11,10 +11,13 @@ publishes the assembly's assets, and an asset manifest can ask it to run command
   - in the stack template, long-lived credentials and new identity providers (AWS::IAM::User,
     AWS::IAM::AccessKey, AWS::IAM::OIDCProvider), and nested stacks, which could hide those;
   - a role whose trust policy lets an AWS principal outside the target account assume it: an AWS principal must
-    resolve to the stack's own account (AWS::AccountId, or a resource in the stack), or name --account when given.
+    resolve to the stack's own account (AWS::AccountId, or a resource in the stack), or name --account when given;
+  - a role with a Federated trust that is not pinned: Cognito identity trusts must name an identity pool in this
+    stack, and any other provider (such as the account's GitHub OIDC provider) needs `sub` limited to
+    repo:<--repo>: and `repository_id` equal to --repository-id. Without those flags every such trust is refused.
 Docker `RUN` steps still execute PR-authored code, inside the build container, which gets no credentials.
 
-usage: check-assembly.py --assembly DIR --stack NAME [--account 12DIGITS]
+usage: check-assembly.py --assembly DIR --stack NAME [--account 12DIGITS] [--repo OWNER/NAME --repository-id N]
 exit:  0 ok; 1 refused; 2 usage
 """
 
@@ -74,7 +77,45 @@ def _principal_problems(value, account: str | None, resources: set) -> list[str]
     return [f"AWS principal {json.dumps(value)[:80]} cannot be checked"]
 
 
-def check_template(template: dict, account: str | None) -> list[str]:
+GITHUB_OIDC = "token.actions.githubusercontent.com"
+COGNITO_IDENTITY = "cognito-identity.amazonaws.com"
+
+
+def _federated_problems(statement: dict, repo: str | None, repository_id: str | None, resources: set) -> list[str]:
+    """A Federated trust must be pinned: to an identity pool in this stack, or to this GitHub repository.
+
+    Anything else (another repository through the account's GitHub OIDC provider, a public web identity provider,
+    SAML) would let someone outside this repository assume a role the template creates, with whatever it grants.
+    """
+    federated = statement["Principal"]["Federated"]
+    providers = federated if isinstance(federated, list) else [federated]
+    cond = statement.get("Condition") or {}
+    equals, like = cond.get("StringEquals") or {}, cond.get("StringLike") or {}
+    problems = []
+    for provider in providers:
+        if provider == COGNITO_IDENTITY:
+            aud = equals.get(f"{COGNITO_IDENTITY}:aud")
+            own_pool = isinstance(aud, dict) and (
+                aud.get("Ref") in resources or (aud.get("Fn::GetAtt") or [None])[0] in resources
+            )
+            if not own_pool:
+                problems.append(f"Federated {provider} is not pinned to an identity pool in this stack")
+            continue
+        if not repo or not repository_id:
+            problems.append(f"Federated {json.dumps(provider)[:80]} is refused: --repo and --repository-id are not set")
+            continue
+        subs = [equals.get(f"{GITHUB_OIDC}:sub"), like.get(f"{GITHUB_OIDC}:sub")]
+        subs = [v for s in subs if s is not None for v in (s if isinstance(s, list) else [s])]
+        if not subs or not all(isinstance(v, str) and v.startswith(f"repo:{repo}:") for v in subs):
+            problems.append(f"Federated {json.dumps(provider)[:80]}: sub {subs!r} is not pinned to repo:{repo}:")
+        if str(equals.get(f"{GITHUB_OIDC}:repository_id")) != repository_id:
+            problems.append(f"Federated {json.dumps(provider)[:80]}: repository_id is not pinned to {repository_id}")
+    return problems
+
+
+def check_template(
+    template: dict, account: str | None, repo: str | None = None, repository_id: str | None = None
+) -> list[str]:
     problems = []
     resources = set(template.get("Resources") or {})
     for rid, res in (template.get("Resources") or {}).items():
@@ -88,13 +129,21 @@ def check_template(template: dict, account: str | None) -> list[str]:
             principal = st.get("Principal") if isinstance(st, dict) else None
             if principal == "*":
                 problems.append(f"template: {rid}: trust policy allows principal '*'")
-            elif isinstance(principal, dict) and "AWS" in principal:
-                found = _principal_problems(principal["AWS"], account, resources)
+            elif isinstance(principal, dict):
+                found = _principal_problems(principal["AWS"], account, resources) if "AWS" in principal else []
+                if "Federated" in principal:
+                    found += _federated_problems(st, repo, repository_id, resources)
                 problems += [f"template: {rid}: trust policy {p}" for p in found]
     return problems
 
 
-def check(assembly: pathlib.Path, stack: str, account: str | None = None) -> list[str]:
+def check(
+    assembly: pathlib.Path,
+    stack: str,
+    account: str | None = None,
+    repo: str | None = None,
+    repository_id: str | None = None,
+) -> list[str]:
     """Return the problems found; an empty list means the assembly may be deployed."""
     problems = []
     manifest = json.loads((assembly / "manifest.json").read_text())
@@ -111,7 +160,8 @@ def check(assembly: pathlib.Path, stack: str, account: str | None = None) -> lis
             if not _inside(assembly, rel):
                 problems.append(f"artifact {name}: template path {rel!r} is missing or leaves the assembly")
             else:
-                problems += check_template(json.loads((assembly / rel).read_text()), account)
+                template = json.loads((assembly / rel).read_text())
+                problems += check_template(template, account, repo, repository_id)
         elif kind == "cdk:asset-manifest":
             rel = art.get("properties", {}).get("file", "")
             if not _inside(assembly, rel):
@@ -156,9 +206,11 @@ def main(argv=None) -> int:
     ap.add_argument("--assembly", type=pathlib.Path, required=True)
     ap.add_argument("--stack", required=True)
     ap.add_argument("--account", help="target account; a literal 12-digit ID in a trust principal must equal it")
+    ap.add_argument("--repo", help="OWNER/NAME; a GitHub OIDC trust must pin sub to repo:OWNER/NAME:")
+    ap.add_argument("--repository-id", help="numeric repository ID; a GitHub OIDC trust must pin repository_id to it")
     args = ap.parse_args(argv)
     try:
-        problems = check(args.assembly, args.stack, args.account)
+        problems = check(args.assembly, args.stack, args.account, args.repo, args.repository_id)
     except (OSError, ValueError, AttributeError) as e:
         problems = [f"cannot read the assembly: {e}"]
     for p in problems:
