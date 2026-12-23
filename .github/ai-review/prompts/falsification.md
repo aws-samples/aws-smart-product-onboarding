@@ -51,7 +51,7 @@ Write your answer in exactly this shape:
     ### BLOCKING 1: <one-line title>
     Location: <path>:<line>
     Trigger: <concrete input or situation>
-    Normal use: <the README step, workflow, test, shipped data or offered setting that produces the trigger>
+    Normal use: <the README step, workflow, test, shipped data or offered setting that produces the trigger; for a security check or trust boundary, the input it exists to stop>
     Outcome: <observable wrong result>
     Anchor: <one rule class>
     Evidence: <the call path, citing the code>
@@ -64,7 +64,9 @@ Write your answer in exactly this shape:
     - <at most three non-blocking observations, optional>
 
 Repeat the `### BLOCKING` section for each defect you keep. The `Normal use` line names where the
-files show the trigger happening; if you cannot name one, or the trigger is one of the kinds that
+files show the trigger happening. Where the changed code is itself a security check or a trust
+boundary, no example in the repository is needed: name the check and say why the input is one it
+must stop. If you cannot name either, or the trigger is one of the kinds that
 "What is not a finding" rules out, the candidate belongs under `Dropped`. That section's own limits
 apply: a race or a failure the change itself creates, or one the code does not fail safe on, is
 still a finding. Under `Dropped`, give one line for
