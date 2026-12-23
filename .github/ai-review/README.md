@@ -1,6 +1,6 @@
 # AI pull request review
 
-Two advisory review lanes run on Amazon Bedrock: Claude Opus (`global.anthropic.claude-opus-5-5`) and
+Two advisory review lanes run on Amazon Bedrock: Claude Opus (`global.anthropic.claude-opus-5-6`) and
 GPT (`global.openai.gpt-6.2-sol`). Each lane works alone and never sees the other lane's output. It
 makes two model calls:
 
