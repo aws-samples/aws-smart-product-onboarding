@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/**"
       - "e2e/**"
+      - "notebooks/**"
 
 permissions: {}
 
@@ -38,3 +39,7 @@ jobs:
           uv run --project e2e --frozen ruff check e2e
           uv run --project e2e --frozen ruff format --check e2e
           uv run --project e2e --frozen pytest e2e -k openapi_definition
+      # The deploy runs configure without the dev group; the notebook tests run with it, so they cannot catch a
+      # runtime dependency that only the dev group provides (requests was one).
+      - name: configure script imports with runtime dependencies only
+        run: uv run --project notebooks --frozen --no-dev python notebooks/configure_categorization.py --help > /dev/null
