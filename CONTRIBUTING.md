@@ -95,6 +95,21 @@ gitleaks git --log-opts="-m $BASE..HEAD" --config .gitleaks.toml --redact --no-b
 git log --format=%B "$BASE..HEAD" | gitleaks stdin --config .gitleaks.toml --redact --no-banner
 ```
 
+Optionally, [Automated Security Helper (ASH)](https://github.com/awslabs/automated-security-helper) runs many
+scanners in one command (Bandit, Semgrep and Opengrep, detect-secrets, Checkov, Grype, Trivy, actionlint, zizmor
+and others). It needs Python 3.10 to 3.14 and uv; `ash dependencies install` adds most scanner binaries, and
+cfn-nag needs Ruby (`gem install cfn-nag`). Write its output outside the repository:
+
+```bash
+pipx install git+https://github.com/awslabs/automated-security-helper.git@v3.8.0
+ash dependencies install
+ash --mode local --output-dir /tmp/ash-output     # or --mode precommit for the Python-based scanners only
+```
+
+ASH does not replace the two checks above: it runs gitleaks without `.gitleaks.toml`, and its cdk-nag scans
+CloudFormation templates checked into the tree, not the CDK app. Expect findings the repository has not triaged
+yet; a scan is useful for spotting new ones in the files you changed.
+
 These run only in CI or on GitHub, so read their results on the pull request:
 
 - CodeQL code scanning (GitHub default setup) for Actions workflows, JavaScript/TypeScript and Python.
