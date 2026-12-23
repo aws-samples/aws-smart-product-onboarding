@@ -1,0 +1,57 @@
+# Every 2 hours, finds branch environments whose PR is closed or that are older than 14 days.
+#
+# Plan-only until the repository variable BRANCH_ENV_REAPER_ARMED is `true`: arm it after watching a few
+# plan-only runs list exactly what you expect. reap.py considers only stacks named
+# pr-<n>-smart-product-onboarding whose cicd:env/cicd:pr tags match the name and whose cicd:repo tag is this
+# repository, so the demo, the CI identity stack and other repositories' stacks are never candidates. It acts
+# on nothing when there are more than REAP_MAX (5) candidates. Deploys refuse a new environment once 20
+# cicd:env=pr-* stacks exist in the account, from any repository (capacity.py). This workflow never deploys.
+name: Branch environment reaper
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: branch-env-reaper
+  cancel-in-progress: false
+
+jobs:
+  reap:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: branch-env-auto
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARMED: ${{ vars.BRANCH_ENV_REAPER_ARMED }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Check the role secret
+        env:
+          ROLE: ${{ secrets.BRANCH_ENV_ROLE_ARN }}
+        run: '[ -n "$ROLE" ] || { echo "::error::BRANCH_ENV_ROLE_ARN is not set on branch-env-auto."; exit 1; }'
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.BRANCH_ENV_ROLE_ARN }}
+          role-session-name: reaper-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          mask-aws-account-id: true
+      - name: Reap
+        run: |
+          if [ "$ARMED" = true ]; then mode=--armed; else mode=--plan-only; fi
+          rc=0
+          python3 .github/scripts/reap.py "$mode" --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/reap.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/reap.log"
+          { echo "### Branch environment reaper ($mode)"; echo '```'; cat "$RUNNER_TEMP/reap.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"

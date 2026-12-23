@@ -1,0 +1,86 @@
+# Deploys the demo environment (stack smart-product-onboarding) on every push to main, configures it
+# against the shared word vectors table and runs the e2e tests.
+#
+# The demo role trusts only jobs in the `demo` environment, whose deployment branch policy allows only
+# main, and only this workflow file on main (job_workflow_ref). The role ARN is a secret of the demo
+# environment, so the account ID never appears in the logs.
+name: Demo deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "aidlc/**"
+      - "documentation/**"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm # the Lambda images are arm64
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Synthesize
+        id: synth
+        uses: ./.github/actions/synth
+        with:
+          source: .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cdk-out
+          # The staged Docker contexts carry the uv workspace's .venv (about 450 MB each); no Dockerfile copies it.
+          path: |
+            ${{ steps.synth.outputs.assembly }}
+            !${{ steps.synth.outputs.assembly }}/**/.venv/**
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    environment: demo
+    concurrency:
+      group: demo
+      cancel-in-progress: false # an interrupted cdk deploy leaves the stack in UPDATE_ROLLBACK
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cdk-out
+          path: ${{ runner.temp }}/cdk.out
+      - name: Deploy, configure and test
+        id: env
+        uses: ./.github/actions/deploy-env
+        with:
+          assembly: ${{ runner.temp }}/cdk.out
+          stack: smart-product-onboarding
+          env-name: demo
+          role-arn: ${{ secrets.DEMO_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          gpc-key: ${{ vars.GPC_S3_KEY || 'category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json' }}
+          owner: ${{ vars.OWNER_TAG }}
+          purpose: ${{ vars.PURPOSE_TAG }}
+      - name: Summary
+        env:
+          API_URL: ${{ steps.env.outputs.api-url }}
+        run: |
+          {
+            echo "### Demo deployed"
+            echo "Commit \`$GITHUB_SHA\`. API: $API_URL"
+            echo "Run the website locally against it as described in packages/website/README.md."
+          } >> "$GITHUB_STEP_SUMMARY"

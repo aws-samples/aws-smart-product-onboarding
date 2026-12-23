@@ -1,0 +1,27 @@
+# Records that a pull request closed, so branch-env-destroy.yml (which runs from main with credentials)
+# can destroy its branch environment. This workflow has no permissions, no secrets and no checkout: it
+# runs for fork PRs too, and whatever it uploads is treated as untrusted data by the destroy workflow.
+name: Branch environment closed notice
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  notice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record the PR number
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/notice"
+          echo "$PR" > "$RUNNER_TEMP/notice/pr-number"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-closed
+          path: ${{ runner.temp }}/notice/pr-number
+          retention-days: 3

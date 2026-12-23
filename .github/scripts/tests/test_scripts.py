@@ -142,8 +142,9 @@ class EnvNameTests(unittest.TestCase):
 
 # ---- reap ---------------------------------------------------------------------------------------------------------
 
-def stack(name, env=None, pr=None, age_days=1, prefix=None):
-    tags = ([{"Key": "spo:env", "Value": env}] if env else []) + ([{"Key": "spo:pr", "Value": pr}] if pr else [])
+def stack(name, env=None, pr=None, age_days=1, prefix=None, repo=REPO):
+    given = {"cicd:env": env, "cicd:pr": pr, "cicd:repo": repo if env else None}
+    tags = [{"Key": k, "Value": v} for k, v in given.items() if v]
     outs = [{"OutputKey": "SSMParameterPrefix", "OutputValue": prefix}] if prefix else []
     return {"StackName": name, "Tags": tags, "Outputs": outs, "CreationTime": (NOW - dt.timedelta(days=age_days)).isoformat()}
 
@@ -152,7 +153,7 @@ def pr_stack(n, **kw):
     return stack(f"pr-{n}-smart-product-onboarding", env=f"pr-{n}", pr=str(n), prefix=f"/ProductCategorization/pr-{n}-", **kw)
 
 
-# The demo and shared stacks carry spo:env=pr-7 on purpose (a tagging mistake) and are old: only the name guard saves them.
+# The demo and shared stacks carry cicd:env=pr-7 on purpose (a tagging mistake) and are old: only the name guard saves them.
 DEMO = stack("smart-product-onboarding", env="pr-7", pr="7", age_days=400, prefix="/ProductCategorization/")
 SHARED = stack("smart-product-onboarding-shared-data", env="pr-7", pr="7", age_days=400)
 LOOKALIKE = stack("pr-7-smart-product-onboarding-extra", env="pr-7", pr="7", age_days=400)
@@ -237,6 +238,18 @@ class ReapTests(ReapBase, unittest.TestCase):
         self.assertEqual(aws.mutating, [])
         self.assertEqual(log.count("REFUSED"), 3)
 
+    def test_round_trip_guard_refuses_another_repository(self):
+        foreign = [
+            stack("pr-3-smart-product-onboarding", env="pr-3", pr="3", repo="someone/fork"),
+            stack("pr-4-smart-product-onboarding", env="pr-4", pr="4", repo=None),  # no cicd:repo tag
+        ]
+        rc, aws, log = self.go(foreign + [pr_stack(1)], open_prs=[], argv=["--armed"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(log.count("REFUSED"), 2)
+        self.assertIn("cicd:repo='someone/fork'", log)
+        # positive control: this repository's closed env in the same run is still deleted
+        self.assertEqual([c[3] for c in aws.mutating if c[1] == "delete-stack"], ["pr-1-smart-product-onboarding"])
+
     def test_max_guard_acts_on_nothing(self):
         stacks = [pr_stack(n) for n in range(1, 8)]
         rc, aws, log = self.go(stacks, open_prs=[], argv=["--armed"])
@@ -269,12 +282,20 @@ class ReapTests(ReapBase, unittest.TestCase):
                    'STACK_RE = re.compile(r"^pr-([0-9]+)-smart-product-onboarding.*$")')
         _, aws, _ = self.go([LOOKALIKE], [], argv=["--armed"], mod=m)
         self.assertTrue(aws.mutating, "mutant without the anchored name pattern should delete the lookalike")
-        broke(('if tags.get("spo:env") != f"pr-{n}" or tags.get("spo:pr") != str(n):', "if False:"),
+        guard = 'if tags.get(TAG_ENV) != f"pr-{n}" or tags.get(TAG_PR) != str(n):'
+        broke((guard, "if False:"),
               [stack("pr-3-smart-product-onboarding", env="pr-3", pr="4")], [], check=lambda a: bool(a.mutating))
-        broke(('if tags.get("spo:env") != f"pr-{n}" or tags.get("spo:pr") != str(n):', 'if tags.get("spo:env") != f"pr-{n}":'),
+        broke((guard, 'if tags.get(TAG_ENV) != f"pr-{n}":'),
               [stack("pr-3-smart-product-onboarding", env="pr-3", pr="4")], [], check=lambda a: bool(a.mutating))
-        broke(('if tags.get("spo:env") != f"pr-{n}" or tags.get("spo:pr") != str(n):', 'if tags.get("spo:pr") != str(n):'),
+        broke((guard, "if tags.get(TAG_PR) != str(n):"),
               [stack("pr-5-smart-product-onboarding", env="pr-6", pr="5")], [], check=lambda a: bool(a.mutating))
+        # repo guard: without it a stack another repository deployed into the account is reaped
+        broke(("if tags.get(TAG_REPO) != repo:", "if False:"),
+              [stack("pr-3-smart-product-onboarding", env="pr-3", pr="3", repo="someone/fork")], [],
+              check=lambda a: bool(a.mutating))
+        broke(('TAG_REPO, TAG_ENV, TAG_PR = "cicd:repo", "cicd:env", "cicd:pr"',
+               'TAG_REPO, TAG_ENV, TAG_PR = "cicd:repository", "cicd:env", "cicd:pr"'),
+              [pr_stack(1)], [], check=lambda a: not a.mutating)
         broke(("if len(reap) > limit:", "if False:"), [pr_stack(n) for n in range(1, 8)], [], check=lambda a: bool(a.mutating))
         broke(('armed = (args.armed or os.environ.get("REAP_ARMED") == "1") and not args.plan_only', "armed = True"),
               [pr_stack(1)], [], argv=(), check=lambda a: bool(a.mutating))
@@ -312,13 +333,22 @@ class SinglePrAndCapacityTests(ReapBase, unittest.TestCase):
         _, aws, _ = self.go([pr_stack(1), pr_stack(2)], [], argv=["--armed", "--pr", "2"], mod=m)
         self.assertEqual(len([c for c in aws.mutating if c[1] == "delete-stack"]), 2)
 
+    # Correctly tagged neighbours for the capacity count: the demo, and another repository's branch env.
+    CAP_DEMO = stack("smart-product-onboarding", env="demo")
+    OTHER_APP = stack("pr-3-other-app", env="pr-3", pr="3", repo="someone/other-app")
+
     def test_capacity(self):
         full = [pr_stack(n) for n in range(1, 21)]
-        self.assertEqual(capacity.check(full + [DEMO], 99)["allowed"], "false")
-        self.assertEqual(capacity.check(full + [DEMO], 5)["allowed"], "true")  # update of an existing env
-        self.assertEqual(capacity.check(full[:19] + [DEMO, SHARED], 99), {"count": "19", "exists": "false", "allowed": "true", "max": "20"})
+        self.assertEqual(capacity.check(full + [self.CAP_DEMO], 99)["allowed"], "false")
+        self.assertEqual(capacity.check(full + [self.CAP_DEMO], 5)["allowed"], "true")  # update of an existing env
+        self.assertEqual(capacity.check(full[:19] + [self.CAP_DEMO, stack("x")], 99),
+                         {"count": "19", "exists": "false", "allowed": "true", "max": "20"})
         self.assertEqual(capacity.main(["--pr", "99"], aws=FakeAws(full)), 1)
         self.assertEqual(capacity.main(["--pr", "99"], aws=FakeAws(full[:19])), 0)
+
+    def test_capacity_counts_other_repositories(self):
+        # the cap protects account-wide quotas, so another repository's branch env takes a slot too
+        self.assertEqual(capacity.check([pr_stack(n) for n in range(1, 20)] + [self.OTHER_APP], 99)["allowed"], "false")
 
     def test_capacity_mutations(self):
         full = [pr_stack(n) for n in range(1, 21)]
@@ -326,8 +356,9 @@ class SinglePrAndCapacityTests(ReapBase, unittest.TestCase):
         self.assertEqual(m.check(full, 99)["allowed"], "true")
         m = mutant("capacity.py", "allowed = exists or len(envs) < max_envs", "allowed = len(envs) < max_envs")
         self.assertEqual(m.check(full, 5)["allowed"], "false")
-        m = mutant("capacity.py", "reap.STACK_RE.match(s[\"StackName\"]) and ", "")
-        self.assertEqual(m.check(full[:19] + [DEMO], 99)["allowed"], "false")  # mis-tagged demo would eat a slot
+        # narrowing the count to this app's stack names would let other repositories' envs exceed the quota
+        m = mutant("capacity.py", "if reap._tags(s)", "if reap.STACK_RE.match(s[\"StackName\"]) and reap._tags(s)")
+        self.assertEqual(m.check([pr_stack(n) for n in range(1, 20)] + [self.OTHER_APP], 99)["allowed"], "true")
 
 
 if __name__ == "__main__":

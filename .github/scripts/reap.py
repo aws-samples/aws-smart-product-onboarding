@@ -8,7 +8,8 @@ Safety model, ported from the FdA reap-orphan-envs.sh:
   - plan-only unless armed (REAP_ARMED=1 or --armed). Arm after watching real cycles.
   - only stack names matching ^pr-[0-9]+-smart-product-onboarding$ are considered, so the demo and the
     shared stacks are never enumerated and a diffing bug cannot reach them.
-  - round-trip guard: tags spo:env and spo:pr must both agree with the number in the stack name.
+  - round-trip guard: tags cicd:env and cicd:pr must both agree with the number in the stack name, and
+    cicd:repo must name this repository, so a stack another repository deployed into the account is never reaped.
   - REAP_MAX (default 5): more candidates than that means the listing is wrong, so act on nothing.
   - the SSM parameter <SSMParameterPrefix>/CategorizationConfig is deleted only after its stack is gone, and only
     when the SSMParameterPrefix stack output names this environment (pr-<n> as a whole path token).
@@ -33,6 +34,8 @@ STACK_RE = re.compile(r"^pr-([0-9]+)-smart-product-onboarding$")
 DEFAULT_TTL_DAYS = 14
 DEFAULT_MAX = 5
 PARAM_NAME = "CategorizationConfig"
+# Tag contract shared with the deploy workflow and packages/infra/src/branch-prefix.ts.
+TAG_REPO, TAG_ENV, TAG_PR = "cicd:repo", "cicd:env", "cicd:pr"
 
 
 def run_aws(*args: str) -> dict:
@@ -75,7 +78,7 @@ def _output(stack: dict, key: str) -> str:
     return next((o["OutputValue"] for o in stack.get("Outputs", []) if o["OutputKey"] == key), "")
 
 
-def plan(stacks, open_prs, now, ttl_days=DEFAULT_TTL_DAYS):
+def plan(stacks, open_prs, now, repo, ttl_days=DEFAULT_TTL_DAYS):
     """Return (reap, refused, kept). reap: [{name, pr, reason, ssm_prefix}]; refused/kept: [(name, why)]."""
     reap, refused, kept = [], [], []
     for s in stacks:
@@ -85,8 +88,11 @@ def plan(stacks, open_prs, now, ttl_days=DEFAULT_TTL_DAYS):
             continue  # never enumerated: demo, shared and anything else
         n = int(m.group(1))
         tags = _tags(s)
-        if tags.get("spo:env") != f"pr-{n}" or tags.get("spo:pr") != str(n):
-            refused.append((name, f"round-trip guard: tags spo:env={tags.get('spo:env')!r} spo:pr={tags.get('spo:pr')!r} do not match name"))
+        if tags.get(TAG_ENV) != f"pr-{n}" or tags.get(TAG_PR) != str(n):
+            refused.append((name, f"round-trip guard: tags {TAG_ENV}={tags.get(TAG_ENV)!r} {TAG_PR}={tags.get(TAG_PR)!r} do not match name"))
+            continue
+        if tags.get(TAG_REPO) != repo:
+            refused.append((name, f"round-trip guard: tag {TAG_REPO}={tags.get(TAG_REPO)!r} is not {repo!r}"))
             continue
         created = s["CreationTime"]
         created = dt.datetime.fromisoformat(created.replace("Z", "+00:00")) if isinstance(created, str) else created
@@ -152,7 +158,7 @@ def main(argv=None, aws=run_aws, prs=open_pr_numbers, now=None, log=print) -> in
         if not stacks:
             log(f"reap: no stack for PR {args.pr}; nothing to do")
             return 0
-    reap, refused, kept = plan(stacks, prs(args.repo), now or dt.datetime.now(dt.timezone.utc), args.ttl_days)
+    reap, refused, kept = plan(stacks, prs(args.repo), now or dt.datetime.now(dt.timezone.utc), args.repo, args.ttl_days)
     for name, why in kept:
         log(f"reap: keep {name}: {why}")
     for name, why in refused:

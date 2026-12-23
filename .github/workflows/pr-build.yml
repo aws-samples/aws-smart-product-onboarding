@@ -73,6 +73,28 @@ jobs:
         run: git diff --exit-code || { echo "lint or test modified tracked files"; exit 1; }
       - name: CDK Synth
         run: npx nx run @aws-samples/smart-product-onboarding-infra:synth
+      # branch-env.yml deploys this assembly from main after checking it with check-assembly.py, so
+      # no job that holds AWS credentials ever checks out or builds the pull request.
+      - name: Synthesize the branch environment assembly
+        working-directory: packages/infra
+        env:
+          BRANCH: pr-${{ github.event.pull_request.number }}
+          CDK_DEFAULT_REGION: us-east-1
+        run: |
+          jq '. + {sharedWordEmbeddingsTable: "SmartProductOnboarding-english_vectors"}' cdk.context.json > "$RUNNER_TEMP/ctx.json"
+          cp "$RUNNER_TEMP/ctx.json" cdk.context.json
+          pnpm exec cdk synth -q -o "$RUNNER_TEMP/branch-env-cdk.out"
+          git checkout -- cdk.context.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: branch-env-cdk-out
+          # The staged Docker contexts carry the uv workspace's .venv (about 450 MB each); no Dockerfile copies it.
+          path: |
+            ${{ runner.temp }}/branch-env-cdk.out
+            !${{ runner.temp }}/branch-env-cdk.out/**/.venv/**
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
 
   ai-review-tests:
     permissions:

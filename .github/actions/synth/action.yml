@@ -1,0 +1,58 @@
+# Synthesizes the demo stack into a cloud assembly in a job without AWS credentials; the deploy job only
+# receives the resulting cdk.out. (Branch environments are synthesized by PR Build instead.) No dependency
+# cache is restored or saved. The owner and purpose tags are added at deploy time.
+name: Synthesize the demo stack
+description: pnpm install and cdk synth of the demo stack, without AWS credentials.
+
+inputs:
+  source:
+    description: Directory holding the checkout to synthesize.
+    required: true
+  shared-table:
+    description: Shared word embeddings table the stack grants read access to (context sharedWordEmbeddingsTable).
+    default: SmartProductOnboarding-english_vectors
+
+outputs:
+  assembly:
+    description: Path of the cloud assembly.
+    value: ${{ steps.synth.outputs.assembly }}
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: ${{ inputs.source }}/package.json
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "24"
+        package-manager-cache: false
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        python-version: "3.14"
+        enable-cache: false
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.source }}
+      run: pnpm install --frozen-lockfile
+
+    - name: Set the deploy-time context
+      shell: bash
+      working-directory: ${{ inputs.source }}/packages/infra
+      env:
+        SHARED_TABLE: ${{ inputs.shared-table }}
+      run: |
+        jq --arg t "$SHARED_TABLE" '. + {sharedWordEmbeddingsTable: $t}' cdk.context.json > "$RUNNER_TEMP/ctx.json"
+        mv "$RUNNER_TEMP/ctx.json" cdk.context.json
+
+    - name: Synthesize
+      id: synth
+      shell: bash
+      working-directory: ${{ inputs.source }}
+      env:
+        CDK_DEFAULT_REGION: us-east-1
+      run: |
+        unset BRANCH # the demo stack has no branch prefix
+        pnpm exec nx run @aws-samples/smart-product-onboarding-infra:synth --output-style=stream
+        echo "assembly=$PWD/packages/infra/cdk.out" >> "$GITHUB_OUTPUT"

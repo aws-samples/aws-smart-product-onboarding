@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 """Refuse a NEW branch environment when MAX_ENVS (20) already exist. An update of an existing pr-<n> is allowed.
 
-Counts stacks tagged spo:env=pr-* whose name also matches the reaper's pattern (every state CloudFormation lists, so a stack being deleted still counts).
+Counts every stack in the account tagged cicd:env=pr-*, whatever its name or cicd:repo, because the cap protects
+account-wide quotas (every state CloudFormation lists, so a stack being deleted still counts).
 
 usage: capacity.py --pr N [--max 20]     (AWS credentials from the environment; writes GITHUB_OUTPUT when set)
 exit:  0 allowed; 1 refused (at capacity)
@@ -18,7 +19,7 @@ MAX_ENVS = 20
 
 
 def check(stacks, pr: int, max_envs: int = MAX_ENVS) -> dict:
-    envs = {s["StackName"] for s in stacks if reap.STACK_RE.match(s["StackName"]) and reap._tags(s).get("spo:env", "").startswith("pr-")}
+    envs = {s["StackName"] for s in stacks if reap._tags(s).get(reap.TAG_ENV, "").startswith("pr-")}
     exists = f"pr-{pr}-smart-product-onboarding" in envs
     allowed = exists or len(envs) < max_envs
     return {"count": str(len(envs)), "exists": str(exists).lower(), "allowed": str(allowed).lower(), "max": str(max_envs)}
