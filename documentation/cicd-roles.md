@@ -47,7 +47,8 @@ Both roles, each scoped to its own environment (demo: the stack `smart-product-o
   (demo `/ProductCategorization/*` but not `/ProductCategorization/pr-*`; branch `/ProductCategorization/pr-*`), and
   `GetParameter` on `/smart-product-onboarding/shared-data/*`.
 - `s3:GetObject` and `s3:ListBucket` on the shared-data bucket that holds the category trees.
-- `cloudformation:DescribeStacks` on `*`: the reaper and the capacity check list stacks, and configure reads the
+- `cloudformation:DescribeStacks` and `cloudformation:ListStacks` on `*`: the reaper and the capacity check list
+  stacks (a `describe-stacks` call without a stack name is authorized as `ListStacks` too), and configure reads the
   `SSMParameterPrefix` output.
 - `dynamodb:DescribeTable` and `dynamodb:BatchGetItem` on the shared `SmartProductOnboarding-english_vectors` table.
 - `s3:PutObject`, `GetObject`, `ListBucket` and `DeleteObject` on the environment's configuration bucket (CDK names it
