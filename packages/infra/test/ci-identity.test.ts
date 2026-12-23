@@ -16,7 +16,6 @@ function synth(email?: string) {
   const stack = new CiIdentityStack(app, "ci", {
     env: { region: "us-east-1" },
     owner: "test-owner",
-    reviewDate: "2000-01-01",
     githubRepositoryId: "123456",
     budgetNotificationEmail: email,
   });
@@ -114,16 +113,20 @@ describe("CiIdentityStack", () => {
   });
 
   test.each(["AWS::IAM::Role", "AWS::S3::Bucket"])(
-    "tags %s with the owner, lifecycle and review date passed in",
+    "tags %s with the owner passed in and no pace:* tags",
     (type) => {
       template.hasResourceProperties(type, {
         Tags: Match.arrayWith([
           { Key: "owner", Value: "test-owner" },
-          { Key: "pace:lifecycle", Value: "long-lived" },
-          { Key: "pace:review-date", Value: "2000-01-01" },
           { Key: "purpose", Value: Match.anyValue() },
         ]),
       });
+      // pace:* tags belong to the account record, not to resources.
+      for (const resource of Object.values(template.findResources(type))) {
+        const tags = (resource.Properties.Tags ?? []) as Array<{ Key: string }>;
+        expect(tags.length).toBeGreaterThan(0);
+        expect(tags.filter((t) => t.Key.startsWith("pace:"))).toEqual([]);
+      }
     },
   );
 

@@ -67,8 +67,9 @@ role only to CloudFormation (DeleteStack reuses the stack's role), and
 `ssm:DeleteParameter` on `/ProductCategorization/pr-*`. Neither role has IAM
 write permissions.
 
-Tags: `owner=<owner>`, `purpose=smart-product-onboarding-ci-identity`,
-`pace:lifecycle=long-lived`, `pace:review-date=<reviewDate>`.
+Tags: `owner=<owner>` and `purpose=smart-product-onboarding-ci-identity`.
+Account lifecycle tags (`pace:*`) belong to the account record, not to
+resources in the account.
 
 ## Deploy-time values (CDK context)
 
@@ -79,7 +80,6 @@ variables.
 | Context key | Required | Used for |
 |---|---|---|
 | `owner` | yes | `owner` tag: the people who own the account (aliases) |
-| `reviewDate` | yes | `pace:review-date` tag, `YYYY-MM-DD` |
 | `githubRepositoryId` | yes | `repository_id` trust condition. Get it with `gh api repos/aws-samples/aws-smart-product-onboarding -q .id` |
 | `budgetNotificationEmail` | no | Budget alert recipient. Without it the budget has no alerts |
 
@@ -119,7 +119,7 @@ one per URL), and no other stack may own the SSM parameter
 cd packages/infra
 export AWS_PROFILE=<admin-profile>
 CI_APP='npx ts-node -P tsconfig.json --prefer-ts-exts src/ci/main.ts'
-CTX=(-c owner=<aliases> -c reviewDate=<YYYY-MM-DD> -c githubRepositoryId=<id>
+CTX=(-c owner=<aliases> -c githubRepositoryId=<id>
      -c budgetNotificationEmail=<email>)
 
 pnpm exec cdk synth -a "$CI_APP" "${CTX[@]}"

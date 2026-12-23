@@ -69,8 +69,6 @@ export const CATEGORY_TREES_PREFIX = "category-trees/";
 export interface CiIdentityStackProps extends StackProps {
   /** Value of the `owner` tag (the people who own the account). */
   readonly owner: string;
-  /** Value of the `pace:review-date` tag, YYYY-MM-DD. */
-  readonly reviewDate: string;
   /** Numeric GitHub repository id (the `repository_id` OIDC claim). */
   readonly githubRepositoryId: string;
   /** Email that receives budget alerts. No subscriber is created when unset. */
@@ -163,8 +161,6 @@ export class CiIdentityStack extends Stack {
 
     Tags.of(this).add("owner", props.owner);
     Tags.of(this).add("purpose", "smart-product-onboarding-ci-identity");
-    Tags.of(this).add("pace:lifecycle", "long-lived");
-    Tags.of(this).add("pace:review-date", props.reviewDate);
   }
 
   /**

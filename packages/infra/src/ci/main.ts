@@ -30,7 +30,6 @@ new CiIdentityStack(app, "smart-product-onboarding-ci-identity", {
     region: "us-east-1",
   },
   owner: requiredContext("owner"),
-  reviewDate: requiredContext("reviewDate"),
   githubRepositoryId: requiredContext("githubRepositoryId"),
   budgetNotificationEmail: app.node.tryGetContext("budgetNotificationEmail"),
   description:
