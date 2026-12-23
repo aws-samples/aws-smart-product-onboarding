@@ -75,6 +75,29 @@ pnpm exec nx run @aws-samples/smart-product-onboarding-infra:synth --output-styl
   and run the end-to-end tests against it ([e2e/README.md](e2e/README.md)). This is optional: the pull request
   runs them for you.
 
+### Security checks (SAST)
+
+Run these before you open a pull request and again before every push to it. A secret that reaches a pushed
+commit stays in the history, and fixing a finding before review is cheaper than after.
+
+| Check | What it finds | Run locally |
+| --- | --- | --- |
+| gitleaks, with the rules in `.gitleaks.toml` | Secrets and AWS account IDs in commits and commit messages | Automatic on `git commit` through the [lefthook](lefthook.yml) hooks that `pnpm install` sets up (`pnpm exec lefthook install` if they are missing; needs `gitleaks` on your path). Before pushing, scan the whole branch as PR Build does (commands below). |
+| cdk-nag (`AwsSolutionsChecks`) | Insecure infrastructure settings in the CDK stack | `pnpm exec nx run @aws-samples/smart-product-onboarding-infra:test --output-style=stream` fails on any unsuppressed `AwsSolutions` error; the synth reports them too. |
+
+```bash
+gitleaks git --log-opts="-m origin/main..HEAD" --config .gitleaks.toml --redact --no-banner
+git log --format=%B origin/main..HEAD | gitleaks stdin --config .gitleaks.toml --redact --no-banner
+```
+
+These run only in CI or on GitHub, so read their results on the pull request:
+
+- CodeQL code scanning (GitHub default setup) for Actions workflows, JavaScript/TypeScript and Python.
+- GitHub secret scanning with push protection, which can refuse a push that contains a known secret format.
+- `.github/scripts/check-assembly.py`, which checks the synthesized branch-environment assembly before it is
+  deployed with AWS credentials.
+- The two AI review lanes, whose rubric includes auth, request validation and IAM least privilege.
+
 ### What decides done
 
 Local checks are the first gate. A change is done when these checks pass on the pull request's latest commit:
