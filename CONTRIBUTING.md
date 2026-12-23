@@ -85,12 +85,14 @@ commit stays in the history, and fixing a finding before review is cheaper than 
 | gitleaks, with the rules in `.gitleaks.toml` | Secrets and AWS account IDs in commits and commit messages | Automatic on `git commit` through the [lefthook](lefthook.yml) hooks that `pnpm install` sets up (`pnpm exec lefthook install` if they are missing; needs `gitleaks` 8.19 or later on your path; PR Build uses 8.30.1). Before pushing, scan the whole branch as PR Build does (commands below). |
 | cdk-nag (`AwsSolutionsChecks`) | Insecure infrastructure settings in the CDK stack | `pnpm exec nx run @aws-samples/smart-product-onboarding-infra:test --output-style=stream` fails on any unsuppressed `AwsSolutions` error; the synth reports them too. |
 
-Set `BASE` to this repository's `main` as your clone knows it: `origin/main` in a clone of this repository, or
-`upstream/main` in a clone of a fork (after `git fetch upstream`). Fetch it first so the range holds only your
-commits.
+Set `BASE` to this repository's `main`, fetched first, so the range holds only your commits:
 
 ```bash
-BASE=origin/main
+# In a clone of this repository:
+git fetch origin main && BASE=origin/main
+# In a clone of a fork, add this repository as upstream once, then:
+#   git remote add upstream https://github.com/aws-samples/aws-smart-product-onboarding.git
+#   git fetch upstream main && BASE=upstream/main
 gitleaks git --log-opts="-m $BASE..HEAD" --config .gitleaks.toml --redact --no-banner
 git log --format=%B "$BASE..HEAD" | gitleaks stdin --config .gitleaks.toml --redact --no-banner
 ```
@@ -101,7 +103,7 @@ and others). It needs Python 3.10 to 3.14 and uv; `ash dependencies install` add
 cfn-nag needs Ruby (`gem install cfn-nag`). Write its output outside the repository:
 
 ```bash
-pipx install git+https://github.com/awslabs/automated-security-helper.git@v3.8.0
+uv tool install git+https://github.com/awslabs/automated-security-helper.git@v3.8.0   # or pipx install with the same URL
 ash dependencies install
 ash --mode local --output-dir /tmp/ash-output     # or --mode precommit for the Python-based scanners only
 ```
@@ -110,10 +112,14 @@ ASH does not replace the two checks above: it runs gitleaks without `.gitleaks.t
 CloudFormation templates checked into the tree, not the CDK app. Expect findings the repository has not triaged
 yet; a scan is useful for spotting new ones in the files you changed.
 
-These run only in CI or on GitHub, so read their results on the pull request:
+These run only on GitHub:
+
+- GitHub secret scanning with push protection. It refuses a push that contains a known secret format, and the
+  refusal appears in the `git push` output, not on the pull request.
+
+These report on the pull request:
 
 - CodeQL code scanning (GitHub default setup) for Actions workflows, JavaScript/TypeScript and Python.
-- GitHub secret scanning with push protection, which can refuse a push that contains a known secret format.
 - `.github/scripts/check-assembly.py`, which checks the synthesized branch-environment assembly before it is
   deployed with AWS credentials.
 - The two AI review lanes, whose rubric includes auth, request validation and IAM least privilege.
