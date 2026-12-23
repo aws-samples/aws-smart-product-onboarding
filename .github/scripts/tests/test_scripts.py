@@ -4,6 +4,7 @@
 
 import datetime as dt
 import io
+import json
 import os
 import pathlib
 import subprocess
@@ -316,6 +317,93 @@ class ReapTests(ReapBase, unittest.TestCase):
         # deleting the parameter before the stack finished would orphan an env that still reads it
         broke(('aws("cloudformation", "wait", "stack-delete-complete", "--stack-name", name)', "pass"),
               [pr_stack(1)], [], check=lambda a: not any(c[1] == "wait" for c in a.mutating))
+
+
+class LateLogsAws(FakeAws):
+    """A stack delete that fails while late access logs keep landing in the logs bucket.
+
+    `late` logs arrive one per delete attempt: an attempt fails while the bucket holds any object.
+    """
+
+    def __init__(self, stacks, late=1, bucket="pr-1-smart-product-onboarding-logsbucket9c4d-abc", status="DELETE_FAILED"):
+        super().__init__(stacks)
+        self.bucket, self.status, self.late, self.objects = bucket, status, late, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("cloudformation", "describe-stacks"):
+            return {"Stacks": self.stacks}
+        if args[:2] == ("cloudformation", "delete-stack") and self.late > 0:
+            self.late -= 1
+            self.objects.append({"Key": f"inputBucket-logs-{self.late}", "VersionId": f"v{self.late}"})
+        if args[:2] == ("cloudformation", "wait") and self.objects:
+            raise subprocess.CalledProcessError(255, "aws", stderr="Waiter StackDeleteComplete failed: DELETE_FAILED")
+        if args[:2] == ("cloudformation", "describe-stack-resources"):
+            return {"StackResources": [
+                {"ResourceType": "AWS::S3::Bucket", "ResourceStatus": self.status, "PhysicalResourceId": self.bucket},
+                {"ResourceType": "AWS::Lambda::Function", "ResourceStatus": "DELETE_FAILED", "PhysicalResourceId": "x"},
+            ]}
+        if args[:2] == ("s3api", "list-object-versions"):
+            return {"Versions": list(self.objects)}
+        if args[:2] == ("s3api", "delete-objects"):
+            gone = {o["VersionId"] for o in json.loads(args[args.index("--delete") + 1])["Objects"]}
+            self.objects = [o for o in self.objects if o["VersionId"] not in gone]
+        return {}
+
+
+class LateAccessLogTests(unittest.TestCase):
+    def run_reap(self, aws, mod=reap):
+        sleeps, logs = [], []
+        rc = mod.main(["--repo", REPO, "--armed", "--pr", "1"], aws=aws, prs=lambda r: set(), now=NOW,
+                      log=logs.append, sleep=sleeps.append)
+        return rc, sleeps, "\n".join(logs)
+
+    def test_late_log_is_emptied_and_the_delete_finishes_on_the_first_run(self):
+        aws = LateLogsAws([pr_stack(1)], late=2)  # two attempts each meet a fresh late log
+        rc, sleeps, log = self.run_reap(aws)
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(len([c for c in aws.calls if c[1] == "delete-stack"]), 3)
+        self.assertEqual(sleeps, [reap.SETTLE_SECONDS, reap.SETTLE_SECONDS])  # waits for delivery before emptying
+        self.assertEqual(aws.objects, [])
+        self.assertIn("deleted parameter", log)
+
+    def test_clean_delete_does_not_wait(self):
+        rc, sleeps, _ = self.run_reap(LateLogsAws([pr_stack(1)], late=0))
+        self.assertEqual((rc, sleeps), (0, []))
+
+    def test_gives_up_after_the_attempt_limit(self):
+        aws = LateLogsAws([pr_stack(1)], late=99)
+        rc, _, log = self.run_reap(aws)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len([c for c in aws.calls if c[1] == "delete-stack"]), reap.DELETE_ATTEMPTS)
+        self.assertFalse([c for c in aws.calls if c[0] == "ssm"], "parameter kept while the stack still exists")
+
+    def test_never_empties_a_bucket_outside_the_stack(self):
+        for bucket in ("smart-product-onboarding-logsbucket-demo", "pr-12-smart-product-onboarding-logsbucket", "x"):
+            with self.subTest(bucket=bucket):
+                aws = LateLogsAws([pr_stack(1)], late=1, bucket=bucket)
+                rc, _, _ = self.run_reap(aws)
+                self.assertEqual(rc, 1)
+                self.assertFalse([c for c in aws.calls if c[0] == "s3api"])
+
+    def test_only_buckets_that_failed_to_delete(self):
+        aws = LateLogsAws([pr_stack(1)], late=1, status="DELETE_COMPLETE")
+        rc, _, _ = self.run_reap(aws)
+        self.assertEqual(rc, 1)
+        self.assertFalse([c for c in aws.calls if c[0] == "s3api"])
+
+    def test_mutations(self):
+        # without the retry loop the first late log fails the run again
+        m = mutant("reap.py", "for attempt in range(1, DELETE_ATTEMPTS + 1):", "for attempt in range(1, 2):")
+        self.assertEqual(self.run_reap(LateLogsAws([pr_stack(1)], late=1), mod=m)[0], 1)
+        # without the name guard a bucket of another stack would be emptied
+        m = mutant("reap.py", 'and (r.get("PhysicalResourceId") or "").startswith(name.lower() + "-")', "")
+        aws = LateLogsAws([pr_stack(1)], late=1, bucket="smart-product-onboarding-logsbucket-demo")
+        self.run_reap(aws, mod=m)
+        self.assertTrue([c for c in aws.calls if c[0] == "s3api"], "mutant should reach the demo bucket")
+        # without waiting, emptying races the remaining deliveries
+        m = mutant("reap.py", "            sleep(SETTLE_SECONDS)\n", "")
+        self.assertEqual(self.run_reap(LateLogsAws([pr_stack(1)], late=1), mod=m)[1], [])
 
 
 class SinglePrAndCapacityTests(ReapBase, unittest.TestCase):

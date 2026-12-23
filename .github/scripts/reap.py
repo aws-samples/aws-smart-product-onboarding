@@ -28,12 +28,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 STACK_RE = re.compile(r"^pr-([0-9]+)-smart-product-onboarding$")
 DEFAULT_TTL_DAYS = 14
 DEFAULT_MAX = 5
 PARAM_NAME = "CategorizationConfig"
+DELETE_ATTEMPTS = 4
+SETTLE_SECONDS = 120  # S3 server access log delivery is best effort and usually lands within minutes
 # Tag contract shared with the deploy workflow and packages/infra/src/branch-prefix.ts.
 TAG_REPO, TAG_ENV, TAG_PR = "cicd:repo", "cicd:env", "cicd:pr"
 
@@ -136,13 +139,60 @@ def param_name(prefix: str, pr: int) -> str | None:
     return prefix.rstrip("/") + "/" + PARAM_NAME
 
 
-def execute(item, aws=run_aws, log=print) -> bool:
+def failed_buckets(name: str, aws=run_aws) -> list[str]:
+    """Buckets of this stack that failed to delete. Only names CDK derived from this stack's name qualify."""
+    resources = aws("cloudformation", "describe-stack-resources", "--stack-name", name).get("StackResources", [])
+    return [
+        r["PhysicalResourceId"]
+        for r in resources
+        if r.get("ResourceType") == "AWS::S3::Bucket"
+        and r.get("ResourceStatus") == "DELETE_FAILED"
+        and (r.get("PhysicalResourceId") or "").startswith(name.lower() + "-")
+    ]
+
+
+def empty_bucket(bucket: str, aws=run_aws, rounds: int = 50) -> int:
+    """Delete every object version and delete marker in the bucket, 1000 at a time. Returns how many it deleted."""
+    deleted = 0
+    for _ in range(rounds):
+        page = aws("s3api", "list-object-versions", "--bucket", bucket, "--max-items", "1000")
+        objects = [{"Key": v["Key"], "VersionId": v["VersionId"]} for v in page.get("Versions") or []]
+        objects += [{"Key": m["Key"], "VersionId": m["VersionId"]} for m in page.get("DeleteMarkers") or []]
+        if not objects:
+            return deleted
+        aws("s3api", "delete-objects", "--bucket", bucket, "--delete", json.dumps({"Objects": objects, "Quiet": True}))
+        deleted += len(objects)
+    raise RuntimeError(f"{bucket} still has objects after {rounds} rounds")
+
+
+def delete_stack(name: str, aws=run_aws, log=print, sleep=time.sleep) -> bool:
+    """Delete the stack, and recover from the one failure seen in practice.
+
+    S3 delivers server access logs late, so a log can land in the logs bucket after its autoDeleteObjects custom
+    resource emptied it, and CloudFormation then fails to delete the non-empty bucket. Then: wait for delivery to
+    settle, empty this stack's failed buckets, and delete again. Any other failure is returned as is.
+    """
+    for attempt in range(1, DELETE_ATTEMPTS + 1):
+        try:
+            aws("cloudformation", "delete-stack", "--stack-name", name)
+            aws("cloudformation", "wait", "stack-delete-complete", "--stack-name", name)
+            return True
+        except subprocess.CalledProcessError as e:
+            buckets = failed_buckets(name, aws) if attempt < DELETE_ATTEMPTS else []
+            if not buckets:
+                log(f"reap: FAILED to delete {name} (attempt {attempt}): {e}")
+                return False
+            log(f"reap: {name}: buckets not empty after delete attempt {attempt}: {buckets}; "
+                f"waiting {SETTLE_SECONDS}s for log delivery, then emptying them and deleting again")
+            sleep(SETTLE_SECONDS)
+            for bucket in buckets:
+                log(f"reap: emptied {bucket}: {empty_bucket(bucket, aws)} object versions")
+    return False
+
+
+def execute(item, aws=run_aws, log=print, sleep=time.sleep) -> bool:
     name = item["name"]
-    try:
-        aws("cloudformation", "delete-stack", "--stack-name", name)
-        aws("cloudformation", "wait", "stack-delete-complete", "--stack-name", name)
-    except subprocess.CalledProcessError as e:
-        log(f"reap: FAILED to delete {name}: {e}")
+    if not delete_stack(name, aws, log, sleep):
         return False
     p = param_name(item["ssm_prefix"], item["pr"])
     if p is None:
@@ -158,7 +208,7 @@ def execute(item, aws=run_aws, log=print) -> bool:
     return True
 
 
-def main(argv=None, aws=run_aws, prs=open_pr_numbers, now=None, log=print) -> int:
+def main(argv=None, aws=run_aws, prs=open_pr_numbers, now=None, log=print, sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--armed", action="store_true")
     ap.add_argument("--plan-only", action="store_true")
@@ -194,7 +244,7 @@ def main(argv=None, aws=run_aws, prs=open_pr_numbers, now=None, log=print) -> in
         return 1
     failed = 0
     if armed:
-        failed = sum(not execute(r, aws, log) for r in reap)
+        failed = sum(not execute(r, aws, log, sleep) for r in reap)
     log(f"reap: mode={'armed' if armed else 'plan-only'} candidates={len(reap)} refused={len(refused)} failed={failed}")
     return 1 if refused or failed else 0
 

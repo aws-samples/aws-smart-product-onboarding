@@ -66,6 +66,10 @@ The branch role can also tear environments down:
   limited to `iam:PassedToService=cloudformation.amazonaws.com` (DeleteStack reuses the stack's role).
 - `ssm:DeleteParameter` on `/ProductCategorization/pr-*` (the configure script creates `CategorizationConfig` outside
   the stack).
+- `cloudformation:DescribeStackResources` on `pr-*-smart-product-onboarding` stacks, and `s3:ListBucket`,
+  `s3:ListBucketVersions`, `s3:DeleteObject` and `s3:DeleteObjectVersion` on `pr-*-smart-product-onboarding-*`
+  buckets. S3 delivers server access logs late, so a log can land in the logs bucket after the stack emptied it; the
+  teardown then waits for delivery to settle, empties the stack's failed buckets and deletes the stack again.
 
 Neither role needs IAM write permissions. The stack grants its functions read access to the shared table itself.
 
