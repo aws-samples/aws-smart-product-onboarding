@@ -252,8 +252,8 @@ importers:
         specifier: ^2.3.3
         version: 2.3.3
       npm-check-updates:
-        specifier: ^19.0.0
-        version: 19.6.6
+        specifier: ^23.1.0
+        version: 23.1.1
       nx:
         specifier: 24.0.6
         version: 24.0.6(@swc-node/register@1.9.2(@swc/core@1.5.29(@swc/helpers@0.5.24))(@swc/types@0.1.28)(supports-color@10.2.2)(typescript@5.9.3))(@swc/core@1.5.29(@swc/helpers@0.5.24))
@@ -4196,9 +4196,9 @@ packages:
     resolution: {integrity: sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==}
     engines: {node: '>=18'}
 
-  npm-check-updates@19.6.6:
-    resolution: {integrity: sha512-AvlRcnlUEyBEJfblUSjYMJwYKvCIWDRuCDa6x3hyUMTMkI3kslmFm0LDqwgzQfshfNh0Z3ouKiA4fLjRN7HejQ==}
-    engines: {node: '>=20.0.0', npm: '>=8.12.1'}
+  npm-check-updates@23.1.1:
+    resolution: {integrity: sha512-UzYDvvsQRkmXR59g9SqsQxygYp7AhFpfEcOOGOJaB/P7pF/XlaqIYLK3UjUGfMHH1+aS2nZvJRaIsk2nk0z5ag==}
+    engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0, npm: '>=10.0.0'}
     hasBin: true
 
   npm-package-arg@12.0.2:
@@ -9339,7 +9339,7 @@ snapshots:
 
   node-releases@2.0.69: {}
 
-  npm-check-updates@19.6.6: {}
+  npm-check-updates@23.1.1: {}
 
   npm-package-arg@12.0.2:
     dependencies:

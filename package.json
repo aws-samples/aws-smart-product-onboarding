@@ -35,7 +35,7 @@
     "eslint-plugin-prettier": "^5.5.4",
     "jsdom": "^27.4.0",
     "lefthook": "^2.3.3",
-    "npm-check-updates": "^19.0.0",
+    "npm-check-updates": "^23.1.0",
     "nx": "24.0.6",
     "prettier": "^3.6.2",
     "syncpack": "^13",
