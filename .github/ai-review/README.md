@@ -19,6 +19,25 @@ Each lane posts one PR comment, which it replaces on the next run, and an `AI re
 run on the head commit. The checks are advisory: a `BLOCK` shows as a neutral check, and none of
 them should be made required.
 
+## What a lane remembers
+
+On a pull request that has been reviewed before, each lane is also shown:
+
+- its own last review comment on the pull request, with the commit it reviewed. A lane never reads
+  the other lane's comment;
+- the comments, line comments and reviews written by people with write or admin permission on the
+  repository. Comments by anyone else, including the author of a fork pull request, and by bots are
+  left out, so only someone who could change the code can answer a finding.
+
+The lane uses these to stop repeating itself ([`prompts/memory.md`](prompts/memory.md)). An item a
+maintainer answered is checked against the code and, if the code supports the answer, listed under
+`Dropped` as answered. An item a maintainer accepted as a known limitation is listed as accepted.
+An unanswered item that still holds is reported again under its earlier title. A comment cannot
+tell the lane to pass a change: both blocks reach the model as untrusted data, like the diff.
+
+A maintainer's reply to one lane's finding is visible to both lanes, so a lane can learn of the
+other lane's finding from the reply.
+
 ## When it runs
 
 - **Same-repo pull requests:** on every push (`ai-review.yml`). Draft and Dependabot pull
@@ -35,8 +54,9 @@ them should be made required.
 - The reviewer scripts and prompts come from the base commit, or from the default branch for
   `/ai-review`. The one exception is a same-repo pull request whose base has no reviewer yet,
   such as the one that adds it. Its workflow file comes from the pull request anyway.
-- The pull request's title, description, diff and files reach the model wrapped in delimiters with a
-  random nonce, labelled as untrusted data. The model has no tools.
+- The pull request's title, description, diff and files, the lane's earlier review and the
+  maintainers' comments reach the model wrapped in delimiters with a random nonce, labelled as
+  untrusted data. The model has no tools.
 - Workflows start with no token permissions and grant each job only what it needs. Checkouts use
   `persist-credentials: false`, and actions are pinned to commits.
 - Python dependencies are installed with `--require-hashes` before any AWS credentials exist. The
