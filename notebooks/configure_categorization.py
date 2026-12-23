@@ -585,12 +585,110 @@ class MetaclassGenerator:
         print("Saved configuration files")
 
 
+def vector_table_is_active(ddb, table_name: str) -> bool:
+    """Return True if the word vectors table exists and is ACTIVE, False if it doesn't exist"""
+    try:
+        status = ddb.describe_table(TableName=table_name)["Table"]["TableStatus"]
+    except ddb.exceptions.ResourceNotFoundException:
+        return False
+    except ddb.exceptions.ClientError as e:
+        if e.response["Error"]["Code"] in ("AccessDeniedException", "UnauthorizedOperation"):
+            raise ConfigurationError(
+                f"Not allowed to check whether the word vectors table {table_name} exists. "
+                "Grant dynamodb:DescribeTable on that table (see the permissions in notebooks/README.md) "
+                "and run the script again."
+            ) from e
+        raise
+    if status != "ACTIVE":
+        raise ConfigurationError(
+            f"DynamoDB table {table_name} exists but is {status}. Wait until it is ACTIVE and run the script again."
+        )
+    return True
+
+
+def missing_table_error(table_name: str) -> "ConfigurationError":
+    return ConfigurationError(
+        f"Word vectors table {table_name} does not exist, and --require-existing-table never creates it. "
+        "Run the script once without --require-existing-table (for example on the demo environment) to import it."
+    )
+
+
+def aws_error(e: Exception) -> str:
+    """Name an error without its message: an AccessDenied message names the caller's ARN, which CI logs would show"""
+    response = getattr(e, "response", None)
+    if isinstance(response, dict) and "Error" in response:
+        return response["Error"].get("Code", type(e).__name__)
+    return type(e).__name__
+
+
+def normalize_ssm_prefix(prefix: str) -> str:
+    """Return the prefix with exactly one trailing slash, the form the parameter names are built from.
+
+    The stack's SSMParameterPrefix output has no trailing slash (/ProductCategorization or
+    /ProductCategorization/<branch>-), and the parameters sit under it (<prefix>/ConfigurationBucket).
+    """
+    if not re.fullmatch(r"/[a-zA-Z0-9_.\-/]+", prefix) or not prefix.strip("/"):
+        raise ConfigurationError(
+            f"SSM prefix must be an absolute path of letters, digits and _.-/ such as /ProductCategorization/, "
+            f"got {prefix!r}"
+        )
+    return prefix.rstrip("/") + "/"
+
+
+def ssm_prefix_from_stack(stack_name: str) -> str:
+    """Read the SSMParameterPrefix output of a deployed application stack"""
+    cfn = boto3.client("cloudformation")
+    try:
+        stacks = cfn.describe_stacks(StackName=stack_name)["Stacks"]
+    except cfn.exceptions.ClientError as e:
+        # Only the error code: an AccessDenied message names the caller's ARN, which CI logs would show
+        raise ConfigurationError(
+            f"Could not read stack {stack_name} ({aws_error(e)}). "
+            "It needs to exist and allow cloudformation:DescribeStacks."
+        ) from None
+    outputs = {o["OutputKey"]: o["OutputValue"] for o in stacks[0].get("Outputs", [])}
+    if "SSMParameterPrefix" not in outputs:
+        raise ConfigurationError(f"Stack {stack_name} has no SSMParameterPrefix output")
+    return normalize_ssm_prefix(outputs["SSMParameterPrefix"])
+
+
+def download_gpc_file(uri: str, data_dir: Path) -> Path:
+    """Download the GPC file from an s3://bucket/key URI into data_dir and return its path"""
+    # Split by hand: urlparse would treat "#" or "?" in the key as a fragment or query
+    bucket, _, key = uri.removeprefix("s3://").partition("/") if uri.startswith("s3://") else ("", "", "")
+    if not bucket or not key or Path(key).name in ("", ".", "..") or key.endswith("/"):
+        raise ConfigurationError(f"--gpc-s3-uri must look like s3://bucket/key.json, got {uri!r}")
+    # A folder of its own, so a download never replaces a GPC file the user saved in data_dir
+    target = data_dir / "s3-download" / Path(key).name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    print(f"Downloading GPC file from {uri}...")
+    s3 = boto3.client("s3")
+    try:
+        s3.download_file(bucket, key, str(target))
+    except s3.exceptions.ClientError as e:
+        raise ConfigurationError(
+            f"Could not download the GPC file from {uri} ({aws_error(e)}). "
+            "It needs to exist and allow s3:GetObject."
+        ) from None
+    return target
+
+
 class VectorEmbeddingsProcessor:
     """Process word embeddings and upload to DynamoDB"""
 
-    def __init__(self, word_map: Dict, data_dir: Path):
+    def __init__(
+        self,
+        word_map: Dict,
+        data_dir: Path,
+        ssm_prefix: str = SSM_PREFIX,
+        require_existing_table: bool = False,
+        strict: bool = False,
+    ):
         self.word_map = word_map
         self.data_dir = data_dir
+        self.ssm_prefix = ssm_prefix
+        self.require_existing_table = require_existing_table
+        self.strict = strict
         self.ddb = boto3.client("dynamodb")
         self.ddbr = boto3.resource("dynamodb")
         self.ssm = boto3.client("ssm")
@@ -598,7 +696,7 @@ class VectorEmbeddingsProcessor:
 
         # Get configuration bucket
         self.config_bucket = self.ssm.get_parameter(
-            Name=f"{SSM_PREFIX}ConfigurationBucket"
+            Name=f"{self.ssm_prefix}ConfigurationBucket"
         )["Parameter"]["Value"]
         print(f"Using configuration bucket: {self.config_bucket}")
 
@@ -613,6 +711,8 @@ class VectorEmbeddingsProcessor:
             print(
                 f"Reusing existing word vectors table {vector_table_name}; skipping download and import"
             )
+        elif self.require_existing_table:
+            raise missing_table_error(vector_table_name)
         else:
             self._import_vectors(vector_table_name)
 
@@ -632,27 +732,7 @@ class VectorEmbeddingsProcessor:
         return category_vectors, faiss_index, word_index
 
     def _vector_table_is_active(self, table_name: str) -> bool:
-        """Return True if the word vectors table exists and is ACTIVE, False if it doesn't exist"""
-        try:
-            status = self.ddb.describe_table(TableName=table_name)["Table"][
-                "TableStatus"
-            ]
-        except self.ddb.exceptions.ResourceNotFoundException:
-            return False
-        except self.ddb.exceptions.ClientError as e:
-            if e.response["Error"]["Code"] in ("AccessDeniedException", "UnauthorizedOperation"):
-                raise ConfigurationError(
-                    f"Not allowed to check whether the word vectors table {table_name} exists. "
-                    "Grant dynamodb:DescribeTable on that table (see the permissions in notebooks/README.md) "
-                    "and run the script again."
-                ) from e
-            raise
-        if status != "ACTIVE":
-            raise ConfigurationError(
-                f"DynamoDB table {table_name} exists but is {status}. "
-                "Wait until it is ACTIVE and run the script again."
-            )
-        return True
+        return vector_table_is_active(self.ddb, table_name)
 
     def _import_vectors(self, vector_table_name: str):
         """Download the word embeddings and import them into a new DynamoDB table"""
@@ -810,7 +890,7 @@ class VectorEmbeddingsProcessor:
         """Update IAM policy to grant read access to the embeddings table"""
         try:
             word_embeddings_policy_arn = self.ssm.get_parameter(
-                Name=f"{SSM_PREFIX}WordEmbeddingsPolicyArn"
+                Name=f"{self.ssm_prefix}WordEmbeddingsPolicyArn"
             )["Parameter"]["Value"]
 
             policy_document = {
@@ -840,7 +920,7 @@ class VectorEmbeddingsProcessor:
                     PolicyArn=word_embeddings_policy_arn, VersionId=default_version
                 )["PolicyVersion"]["Document"]
             except Exception as e:  # without read access, write the version as before
-                print(f"Could not read the current IAM policy ({e}); updating it")
+                print(f"Could not read the current IAM policy ({aws_error(e)}); updating it")
                 current_document = None
             if current_document == policy_document:
                 print("IAM policy already grants access to the embeddings table")
@@ -853,7 +933,12 @@ class VectorEmbeddingsProcessor:
             )
             print("Updated IAM policy successfully")
         except Exception as e:
-            print(f"Warning: Could not update IAM policy: {e}")
+            if self.strict:
+                raise ConfigurationError(
+                    f"Could not update the word embeddings IAM policy ({aws_error(e)}); the categorization "
+                    "functions can't read the word vectors table until it grants access."
+                ) from e
+            print(f"Warning: Could not update IAM policy: {aws_error(e)}")
 
     def save_category_vectors(self, category_vectors: Dict):
         """Save category vectors to file"""
@@ -914,7 +999,7 @@ def upload_to_s3(data_dir: Path, config_bucket: str, keep: Dict[str, str] = None
     return paths
 
 
-def save_ssm_configuration(vector_table_name: str, paths: Dict[str, str]):
+def save_ssm_configuration(vector_table_name: str, paths: Dict[str, str], ssm_prefix: str = SSM_PREFIX):
     """Point the CategorizationConfig parameter at the uploaded files"""
     print("Saving configuration to SSM Parameter Store...")
     ssm = boto3.client("ssm")
@@ -926,13 +1011,13 @@ def save_ssm_configuration(vector_table_name: str, paths: Dict[str, str]):
     }
 
     ssm.put_parameter(
-        Name=f"{SSM_PREFIX}CategorizationConfig",
+        Name=f"{ssm_prefix}CategorizationConfig",
         Value=json.dumps(config),
         Type="String",
         Overwrite=True,
     )
 
-    print(f"Saved configuration to {SSM_PREFIX}CategorizationConfig")
+    print(f"Saved configuration to {ssm_prefix}CategorizationConfig")
 
 
 def generate_always_categories(category_tree: Dict, data_dir: Path):
@@ -982,7 +1067,9 @@ def validate_configuration(data_dir: Path, check_vectors: bool = True) -> None:
     print("All generated files match the category tree")
 
 
-def check_deployed_category_words(data_dir: Path, config_bucket: str) -> Dict[str, str]:
+def check_deployed_category_words(
+    data_dir: Path, config_bucket: str, ssm_prefix: str = SSM_PREFIX
+) -> Dict[str, str]:
     """With --skip-embeddings the deployed category vectors are kept, so the category words must not change.
 
     Reads the deployed files through the CategorizationConfig parameter and only accepts files under a
@@ -993,7 +1080,7 @@ def check_deployed_category_words(data_dir: Path, config_bucket: str) -> Dict[st
     ssm = boto3.client("ssm")
     try:
         deployed_paths = json.loads(
-            ssm.get_parameter(Name=f"{SSM_PREFIX}CategorizationConfig")["Parameter"]["Value"]
+            ssm.get_parameter(Name=f"{ssm_prefix}CategorizationConfig")["Parameter"]["Value"]
         )
         mutable = [
             deployed_paths[key] for key in ("wordMap", "categoryVectors") if not VERSIONED_KEY.fullmatch(deployed_paths[key])
@@ -1022,7 +1109,7 @@ def check_deployed_category_words(data_dir: Path, config_bucket: str) -> Dict[st
     return {"categoryVectors": deployed_paths["categoryVectors"]}
 
 
-def main():
+def main(argv: list[str] | None = None):
     """Main execution function"""
     parser = argparse.ArgumentParser(
         description="Configure Smart Product Onboarding categorization system",
@@ -1034,14 +1121,47 @@ Examples:
   
   # Keep the deployed category vectors (only when the category words are unchanged)
   python configure_categorization.py --gpc-file "data/GPC as of May 2026 v20260520 GB.json" --skip-embeddings
+
+  # CI: configure a branch deployment from the shared GPC file, reusing the shared word vectors table
+  python configure_categorization.py --stack-name pr-123-smart-product-onboarding \\
+    --gpc-s3-uri s3://<shared-data-bucket>/category-trees/gpc/GPC_as_of_May_2026_v20260520_GB.json \\
+    --require-existing-table --strict
         """,
     )
 
-    parser.add_argument(
+    gpc_source = parser.add_mutually_exclusive_group(required=True)
+    gpc_source.add_argument(
         "--gpc-file",
         type=Path,
-        required=True,
         help="Path to the GS1 GPC as of May 2026 (v20260520) JSON file (download from https://gpc-browser.gs1.org/)",
+    )
+    gpc_source.add_argument(
+        "--gpc-s3-uri",
+        help="s3://bucket/key of the GPC JSON file, downloaded into --data-dir (instead of --gpc-file)",
+    )
+
+    ssm_source = parser.add_mutually_exclusive_group()
+    ssm_source.add_argument(
+        "--ssm-prefix",
+        default=SSM_PREFIX,
+        help=f"SSM parameter prefix of the environment to configure (default: {SSM_PREFIX}). "
+        "A branch deployment uses /ProductCategorization/<branch>-/",
+    )
+    ssm_source.add_argument(
+        "--stack-name",
+        help="Read the SSM parameter prefix from the SSMParameterPrefix output of this deployed stack",
+    )
+
+    parser.add_argument(
+        "--require-existing-table",
+        action="store_true",
+        help="Fail if the word vectors table doesn't exist or isn't ACTIVE, instead of importing it",
+    )
+
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail if the word embeddings IAM policy can't be updated, instead of printing a warning",
     )
 
     parser.add_argument(
@@ -1063,15 +1183,34 @@ Examples:
         help="Skip uploading files to S3 (for testing)",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # Validate GPC file exists
-    if not args.gpc_file.exists():
+    if args.gpc_file is not None and not args.gpc_file.exists():
         print(f"Error: GPC file not found: {args.gpc_file}")
         print("\nDownload the GPC file from: https://gpc-browser.gs1.org/")
         sys.exit(1)
 
     try:
+        # An empty value (e.g. an unset CI variable) must not fall back to the default deployment
+        if args.stack_name == "":
+            raise ConfigurationError("--stack-name is empty")
+        if args.stack_name is not None:
+            ssm_prefix = ssm_prefix_from_stack(args.stack_name)
+        else:
+            ssm_prefix = normalize_ssm_prefix(args.ssm_prefix)
+        print(f"Using SSM parameter prefix: {ssm_prefix}")
+        vector_table_name = f"{VECTOR_TABLE_PREFIX}english_vectors"
+
+        # Check the shared table before the slow steps, so a branch run fails within seconds
+        if args.require_existing_table:
+            if not vector_table_is_active(boto3.client("dynamodb"), vector_table_name):
+                raise missing_table_error(vector_table_name)
+            print(f"Word vectors table {vector_table_name} is ACTIVE")
+
+        if args.gpc_s3_uri is not None:
+            args.gpc_file = download_gpc_file(args.gpc_s3_uri, args.data_dir)
+
         # Step 1: Process category tree
         print("\n" + "=" * 60)
         print("STEP 1: Processing Category Tree")
@@ -1098,7 +1237,6 @@ Examples:
         always_categories = generate_always_categories(category_tree, args.data_dir)
 
         # Step 4: Process word embeddings
-        vector_table_name = f"{VECTOR_TABLE_PREFIX}english_vectors"
 
         if not args.skip_embeddings:
             print("\n" + "=" * 60)
@@ -1108,7 +1246,13 @@ Examples:
                 "WARNING: This step may take 30-60 minutes and will download ~1GB of data"
             )
 
-            embeddings_processor = VectorEmbeddingsProcessor(word_map, args.data_dir)
+            embeddings_processor = VectorEmbeddingsProcessor(
+                word_map,
+                args.data_dir,
+                ssm_prefix=ssm_prefix,
+                require_existing_table=args.require_existing_table,
+                strict=args.strict,
+            )
             category_vectors, faiss_index, word_index = (
                 embeddings_processor.process_embeddings()
             )
@@ -1126,11 +1270,13 @@ Examples:
             print("=" * 60 + "\n")
 
             ssm = boto3.client("ssm")
-            config_bucket = ssm.get_parameter(Name=f"{SSM_PREFIX}ConfigurationBucket")[
-                "Parameter"
-            ]["Value"]
+            config_bucket = ssm.get_parameter(Name=f"{ssm_prefix}ConfigurationBucket")["Parameter"]["Value"]
 
-            keep = check_deployed_category_words(args.data_dir, config_bucket) if args.skip_embeddings else None
+            keep = (
+                check_deployed_category_words(args.data_dir, config_bucket, ssm_prefix)
+                if args.skip_embeddings
+                else None
+            )
             paths = upload_to_s3(args.data_dir, config_bucket, keep)
         else:
             print("\n" + "=" * 60)
@@ -1143,7 +1289,7 @@ Examples:
             print("STEP 6: Saving SSM Configuration")
             print("=" * 60 + "\n")
 
-            save_ssm_configuration(vector_table_name, paths)
+            save_ssm_configuration(vector_table_name, paths, ssm_prefix)
 
         # Success message
         print("\n" + "=" * 60)
@@ -1155,7 +1301,7 @@ Examples:
         print(f"\nConfiguration files saved to: {args.data_dir}")
         if not args.skip_upload:
             print(f"Configuration uploaded to S3 bucket: {config_bucket}")
-            print(f"SSM Parameter: {SSM_PREFIX}CategorizationConfig")
+            print(f"SSM Parameter: {ssm_prefix}CategorizationConfig")
 
     except ConfigurationError as e:
         print(f"\nConfiguration Error: {e}", file=sys.stderr)
