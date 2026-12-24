@@ -86,13 +86,20 @@ jobs:
           mkdir -p "$XDG_CONFIG_HOME/pnpm"
           python3 .github/scripts/deps-cooldown.py pnpm-config --lock pnpm-lock.yaml --days "$COOLDOWN_DAYS" \
             > "$XDG_CONFIG_HOME/pnpm/config.yaml"
-          pnpm update -r --no-save --lockfile-only --ignore-scripts
+          [ "$(pnpm config get minimumReleaseAge)" = "$((COOLDOWN_DAYS * 1440))" ] \
+            || { echo "::error::pnpm did not read the cooldown from $XDG_CONFIG_HOME/pnpm/config.yaml"; exit 1; }
+          # timeout: a hung resolve fails the job, which opens the issue; hitting timeout-minutes would not
+          timeout 600 pnpm update -r --no-save --lockfile-only --ignore-scripts
           cutoff=$(date -u -d "$COOLDOWN_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
-          git ls-files '*uv.lock' | while read -r lock; do
-            mapfile -t keep < <(python3 .github/scripts/deps-cooldown.py uv-args --lock "$lock" --cutoff "$cutoff")
-            uv lock --upgrade --no-build --exclude-newer "$cutoff" "${keep[@]}" --directory "$(dirname "$lock")"
+          for lock in $(git ls-files '*uv.lock'); do
+            dir=$(dirname "$lock")
+            # a failure here must stop the job: without these arguments uv would downgrade young locked versions
+            args=$(python3 .github/scripts/deps-cooldown.py uv-args --lock "$lock" --cutoff "$cutoff")
+            keep=()
+            [ -z "$args" ] || mapfile -t keep <<<"$args"
+            timeout 300 uv lock --upgrade --no-build --exclude-newer "$cutoff" "${keep[@]}" --directory "$dir"
             python3 .github/scripts/deps-cooldown.py strip-uv-options --lock "$lock"
-            uv lock --check --no-build --directory "$(dirname "$lock")"
+            timeout 300 uv lock --check --no-build --directory "$dir"
           done
           changed=$(git status --porcelain | grep -v -E '^ M (pnpm-lock\.yaml|(.*/)?uv\.lock)$' || true)
           [ -z "$changed" ] || { echo "::error::the update changed files other than the lockfiles:"; echo "$changed"; exit 1; }
@@ -119,14 +126,15 @@ jobs:
           git push --force origin "$branch" # a closed PR from today may have left the branch
           url=$(gh pr create --base main --head "$branch" --title "chore(deps): weekly lockfile refresh" \
             --body "Refreshes \`pnpm-lock.yaml\` and every \`uv.lock\` to the newest versions the ranges in package.json and pyproject.toml allow, taking only versions at least $COOLDOWN_DAYS days old. Opened by $RUN_URL.")
-          pr=${url##*/}
-          [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { echo "::error::unexpected PR URL $url"; exit 1; }
-          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "::notice::Opened $url"
+          echo "pr=$(gh pr view "$branch" --json number --jq .number)" >> "$GITHUB_OUTPUT"
 
   # Waits for PR Build's "build", CI checks' "checks" (only when .github/, e2e/ or notebooks/ changed) and the e2e
   # check, which branch-env.yml posts only after "build" succeeds. Each poll reads the PR's current head, so a fix
   # pushed while this waits is the commit that counts. The AI review lanes and CodeQL are not waited on: the lanes
-  # are advisory, and CodeQL scans this repository's code, which a lockfile refresh does not change.
+  # are advisory, and CodeQL scans this repository's code, which a lockfile refresh does not change. The branch env
+  # installs the CDK CLI and the e2e and notebooks dependencies from main's lockfiles, so the refreshed e2e/ and
+  # notebooks/ locks are tested only by "checks" (lint, an offline test and the configure script's imports).
   wait:
     needs: update
     if: needs.update.outputs.pr != ''

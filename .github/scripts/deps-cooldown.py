@@ -9,8 +9,8 @@ second part:
     name@version goes into minimumReleaseAgeExclude.
   - uv's --exclude-newer also applies to locked versions and would downgrade them, so a package whose locked
     version is younger than the cutoff gets --exclude-newer-package up to that version's upload time.
-uv writes these options into uv.lock's [options] table; strip-uv-options removes that table afterwards, so the
-committed lockfile is the same as one resolved without a cooldown.
+uv records these options in uv.lock's [options] table; strip-uv-options removes them afterwards (and keeps any
+other option), so the committed lockfile carries no cooldown setting for later `uv lock` runs to follow.
 
 Reads lockfiles only (stdlib); runs no package code.
 
@@ -69,15 +69,25 @@ def uv_args(lock_text: str, cutoff: str) -> list[str]:
     ]
 
 
+COOLDOWN_KEYS = ("exclude-newer", "exclude-newer-span")
+
+
 def strip_uv_options(lock_text: str) -> str:
-    """Remove the top-level [options] table (and the [options.*] tables under it)."""
-    out, skipping = [], False
+    """Remove the cooldown settings uv records in [options]; other options stay. An emptied [options] goes too."""
+    out, table = [], None
     for line in lock_text.splitlines(keepends=True):
         if line.startswith("["):
-            skipping = line.startswith("[options]") or line.startswith("[options.")
-        if not skipping:
-            out.append(line)
-    return "".join(out)
+            table = line.strip()
+            if table == "[options.exclude-newer-package]":
+                continue
+        if table == "[options.exclude-newer-package]":
+            continue
+        if table == "[options]" and line.split("=")[0].strip() in COOLDOWN_KEYS:
+            continue
+        out.append(line)
+    text = "".join(out)
+    # an [options] header left with no keys, followed by a blank line
+    return re.sub(r"^\[options\]\n(?:\n)+(?=\[|\Z)", "", text, flags=re.M)
 
 
 def main(argv=None) -> int:

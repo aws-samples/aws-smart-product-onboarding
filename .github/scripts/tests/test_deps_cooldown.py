@@ -115,6 +115,11 @@ class StripUvOptionsTest(unittest.TestCase):
         del original["options"]
         self.assertEqual(parsed, original)  # every other table is unchanged
 
+    def test_other_options_are_kept(self):
+        lock = UV_LOCK.replace("[options]\n", '[options]\nresolution-mode = "lowest-direct"\n')
+        parsed = tomllib.loads(dc.strip_uv_options(lock))
+        self.assertEqual(parsed["options"], {"resolution-mode": "lowest-direct"})
+
     def test_a_lockfile_without_options_is_unchanged(self):
         out = dc.strip_uv_options(UV_LOCK)
         self.assertEqual(dc.strip_uv_options(out), out)
