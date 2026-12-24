@@ -190,11 +190,14 @@ jobs:
             state=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?filter=latest&per_page=100" \
               --jq "$STATUS") || { echo "::warning::check-runs query failed; retrying"; continue; }
             [ "$state" != pending ] || continue
-            # a push or a close between the two reads makes this result stale: the next poll sees the new head, or
-            # the closed PR and ends quietly
+            # a close or a push between the two reads makes this result stale
             now=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.state, .head.sha] | join(" ")') \
               || { echo "::warning::PR query failed; retrying"; continue; }
-            [ "$now" = "open $sha" ] || continue
+            if [ "${now%% *}" != open ]; then
+              echo "::notice::PR #$PR was closed before its checks finished."
+              exit 0
+            fi
+            [ "$now" = "open $sha" ] || continue # a new head: poll it
             case "$state" in
               ok) echo "::notice::The update PR built, deployed and passed e2e at $sha."; exit 0 ;;
               failed=*) echo "failed=${state#failed=} at ${sha:0:12}" >> "$GITHUB_OUTPUT"; echo "::error::${state#failed=}"; exit 1 ;;
