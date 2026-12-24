@@ -21,13 +21,19 @@ them should be made required.
 
 ## What a lane remembers
 
-On a pull request that has been reviewed before, each lane is also shown:
+A lane that has reviewed the pull request before is also shown:
 
 - its own last review comment on the pull request, with the commit it reviewed. A lane never reads
   the other lane's comment;
+- the diff from that commit to the head, so it can tell whether the code behind an earlier item
+  has changed;
 - the comments, line comments and reviews written by people with write or admin permission on the
   repository. Comments by anyone else, including the author of a fork pull request, and by bots are
-  left out, so only someone who could change the code can answer a finding.
+  left out, so only someone who could change the code can answer a finding. A comment that is only
+  the `/ai-review` command is left out too.
+
+A lane with no earlier review gets none of this, so its first review is not affected by the
+discussion.
 
 The lane uses these to stop repeating itself ([`prompts/memory.md`](prompts/memory.md)). An item a
 maintainer answered is checked against the code and, if the code supports the answer, listed under

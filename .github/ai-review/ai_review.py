@@ -64,19 +64,29 @@ def code_context(data: pathlib.Path, nonce: str) -> str:
 
 
 def memory_context(data: pathlib.Path, lane: str, nonce: str) -> str:
-    """What earlier rounds left: this lane's own last review and the maintainers' comments, as data.
+    """What earlier rounds left: this lane's last review, what changed since, and maintainers' comments.
 
-    Returns "" when there is neither, so a first review reads exactly as it did without memory.
+    Returns "" when this lane has no earlier review, whatever else is on the pull request, so a
+    lane's first review reads exactly as it did without memory.
     """
     path = data / "memory.json"
     if not path.exists():
         return ""
     memory = json.loads(path.read_text())
-    parts = []
     earlier = memory.get("earlier_reviews", {}).get(lane)
-    if earlier and re.fullmatch(r"[0-9a-f]{40}", earlier.get("head_sha", "")):
-        parts.append(f"Your earlier review, of commit {earlier['head_sha']}:\n"
-                     + untrusted("earlier-review", earlier["text"], nonce))
+    if not earlier or not re.fullmatch(r"[0-9a-f]{40}", earlier.get("head_sha", "")):
+        return ""
+    parts = [f"Your earlier review, of commit {earlier['head_sha']}:\n"
+             + untrusted("earlier-review", earlier["text"], nonce)]
+    since = memory.get("changes_since", {}).get(earlier["head_sha"], {})
+    if since.get("status") == "same":
+        parts.append("That is the commit under review now: no code has changed since your earlier review.")
+    elif since.get("status") == "diff":
+        cut = "\n[diff truncated]" if since.get("truncated") else ""
+        parts.append("Changes from that commit to this head. A file that does not appear here is unchanged:\n"
+                     + untrusted("changes-since-earlier-review", since["diff"] + cut, nonce))
+    else:
+        parts.append("The changes since that commit are not available.")
     talk = memory.get("discussion", {})
     if talk.get("comments"):
         lines = []
