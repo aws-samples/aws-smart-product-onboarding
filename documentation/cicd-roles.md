@@ -23,8 +23,10 @@ requests read and write, owned by the team machine account `aws-latam-pace-bluep
 write permission works; a GitHub App token does not, because `gate.py` never trusts a bot). `weekly-deps.yml` pushes
 its weekly lockfile refresh and opens the pull request with it, because GitHub starts no workflow for a push made
 with `GITHUB_TOKEN`. That user authors the PR, so the branch environment deploys it without an approval, before
-anyone has reviewed the new versions; the 7-day release-age cooldown is what limits that exposure. Create the
-environment with its branch restriction before you add the secret.
+anyone has reviewed the new versions. The maintainers accept that, given the 7-day release-age cooldown, no package
+code running where the token is reachable, and a sandbox account with synthetic data. Create the environment with
+its branch restriction before you add the secret, and rotate the token before it expires: an expired token fails
+the workflow and opens its issue.
 
 Store the role ARNs as environment secrets, not variables. Actions logs print variables, and an ARN contains the
 account ID. Optional repository variables: `AWS_REGION` (default `us-east-1`), `OWNER_TAG` and `PURPOSE_TAG` (stack

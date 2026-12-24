@@ -40,7 +40,14 @@ jobs:
       - name: Check the token
         env:
           GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
-        run: '[ -n "$GH_TOKEN" ] || { echo "::error::DEPS_UPDATE_TOKEN is not set on the deps-update environment."; exit 1; }'
+        # fine-grained tokens expire: an expired or revoked one fails here, so the report job opens the issue
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::DEPS_UPDATE_TOKEN is not set on the deps-update environment."; exit 1; }
+          timeout 60 gh api user --jq .login > /dev/null \
+            || { echo "::error::GitHub refused DEPS_UPDATE_TOKEN. It may have expired or been revoked; rotate it."; exit 1; }
+          push=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY" --jq .permissions.push) || push=""
+          [ "$push" = true ] \
+            || { echo "::error::The DEPS_UPDATE_TOKEN user has no write permission on $GITHUB_REPOSITORY."; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,7 +230,9 @@ jobs:
 
           $ask
 
-          Run: $RUN_URL"
+          Run: $RUN_URL
+
+          Strands Factory does not act on mentions by github-actions[bot]; a maintainer comments \`@aws-latam-pace-blueprint-maintainer please fix this\` to start it."
           # Only this workflow's own issue counts, so an issue someone else titled the same does not collect the reports.
           issue=$(gh issue list --state open --search "author:app/github-actions in:title \"$ISSUE_TITLE\"" \
             --json number,title --jq "[.[] | select(.title == \"$ISSUE_TITLE\")][0].number // empty")
