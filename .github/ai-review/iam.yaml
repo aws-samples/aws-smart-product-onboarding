@@ -62,7 +62,7 @@ Resources:
                 Effect: Allow
                 Action: bedrock:InvokeModel
                 Resource:
-                  - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-5
+                  - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-6
                   - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.openai.gpt-6.2-sol
                 Condition:
                   StringEquals:
@@ -71,26 +71,26 @@ Resources:
                 Effect: Allow
                 Action: bedrock:InvokeModel
                 Resource:
-                  - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/anthropic.claude-opus-5-5
+                  - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/anthropic.claude-opus-5-6
                   - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/openai.gpt-6.2-sol
                 Condition:
                   StringEquals:
                     aws:RequestedRegion: !Ref AWS::Region
                     bedrock:InferenceProfileArn:
-                      - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-5
+                      - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-6
                       - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.openai.gpt-6.2-sol
               # The region-less model ARN is what global routing to other Regions is evaluated against.
               - Sid: InvokeGlobalModelsThroughProfiles
                 Effect: Allow
                 Action: bedrock:InvokeModel
                 Resource:
-                  - !Sub arn:${AWS::Partition}:bedrock:::foundation-model/anthropic.claude-opus-5-5
+                  - !Sub arn:${AWS::Partition}:bedrock:::foundation-model/anthropic.claude-opus-5-6
                   - !Sub arn:${AWS::Partition}:bedrock:::foundation-model/openai.gpt-6.2-sol
                 Condition:
                   StringEquals:
                     aws:RequestedRegion: unspecified
                     bedrock:InferenceProfileArn:
-                      - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-5
+                      - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-6
                       - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.openai.gpt-6.2-sol
 
 Outputs:
