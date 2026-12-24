@@ -19,10 +19,12 @@ default CDK bootstrap execution role has `AdministratorAccess`), so review the P
 as you would an admin change before you approve.
 
 `DEPS_UPDATE_TOKEN` is a fine-grained personal access token for this repository only, with Contents and Pull
-requests read and write, from a user with write permission. `weekly-deps.yml` pushes its weekly lockfile refresh and
-opens the pull request with it, because GitHub starts no workflow for a push made with `GITHUB_TOKEN`. That user
-authors the PR, so `gate.py` trusts it and the branch environment deploys without an approval; the dependency
-versions in it are reviewed only after the deploy.
+requests read and write, owned by the team machine account `aws-latam-pace-blueprint-maintainer` (any user with
+write permission works; a GitHub App token does not, because `gate.py` never trusts a bot). `weekly-deps.yml` pushes
+its weekly lockfile refresh and opens the pull request with it, because GitHub starts no workflow for a push made
+with `GITHUB_TOKEN`. That user authors the PR, so the branch environment deploys it without an approval, before
+anyone has reviewed the new versions; the 7-day release-age cooldown is what limits that exposure. Create the
+environment with its branch restriction before you add the secret.
 
 Store the role ARNs as environment secrets, not variables. Actions logs print variables, and an ARN contains the
 account ID. Optional repository variables: `AWS_REGION` (default `us-east-1`), `OWNER_TAG` and `PURPOSE_TAG` (stack

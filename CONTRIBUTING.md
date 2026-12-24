@@ -157,9 +157,10 @@ request's latest commit, and every AI review finding on that commit is fixed or 
 ### Weekly dependency update
 
 Every Monday, [Weekly dependency update](.github/workflows/weekly-deps.yml) refreshes `pnpm-lock.yaml` and each
-`uv.lock` within the ranges in the manifests and opens a `chore/weekly-deps-<date>` PR, which deploys and runs e2e
-like any other PR. If the update, the build or the e2e fails, it opens an issue for the maintainer agent to fix the
-PR. Version ranges in `package.json` and `pyproject.toml` are left alone, so major upgrades still need a person.
+`uv.lock` within the ranges in the manifests, taking only releases at least 7 days old, and opens a
+`chore/weekly-deps-<date>` PR, which deploys and runs e2e like any other PR. If the update, the build or the e2e
+fails, it opens an issue that mentions @aws-latam-pace-blueprint-maintainer. Version ranges are left alone, so major
+upgrades still need a person.
 
 ### Review and merge
 
