@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
         run: |
           open=$(gh pr list --state open --limit 200 --json number,headRefName,isCrossRepository \
-            --jq '[.[] | select(.headRefName | startswith("chore/weekly-deps-")) | select(.isCrossRepository | not)][0].number // empty')
+            --jq '[.[] | select(.headRefName | test("^chore/weekly-deps-[0-9]{4}-[0-9]{2}-[0-9]{2}$")) | select(.isCrossRepository | not)][0].number // empty')
           if [ -n "$open" ]; then
             echo "::notice::PR #$open from an earlier week is still open; merge or close it first."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -190,10 +190,11 @@ jobs:
             state=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?filter=latest&per_page=100" \
               --jq "$STATUS") || { echo "::warning::check-runs query failed; retrying"; continue; }
             [ "$state" != pending ] || continue
-            # a push between the two reads makes this result stale: poll the new head instead
-            now=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.sha') \
+            # a push or a close between the two reads makes this result stale: the next poll sees the new head, or
+            # the closed PR and ends quietly
+            now=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.state, .head.sha] | join(" ")') \
               || { echo "::warning::PR query failed; retrying"; continue; }
-            [ "$now" = "$sha" ] || continue
+            [ "$now" = "open $sha" ] || continue
             case "$state" in
               ok) echo "::notice::The update PR built, deployed and passed e2e at $sha."; exit 0 ;;
               failed=*) echo "failed=${state#failed=} at ${sha:0:12}" >> "$GITHUB_OUTPUT"; echo "::error::${state#failed=}"; exit 1 ;;
