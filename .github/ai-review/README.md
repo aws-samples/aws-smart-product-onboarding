@@ -19,6 +19,38 @@ Each lane posts one PR comment, which it replaces on the next run, and an `AI re
 run on the head commit. The checks are advisory: a `BLOCK` shows as a neutral check, and none of
 them should be made required.
 
+## What a lane remembers
+
+A lane that has reviewed the pull request before is also shown:
+
+- its own last review comment on the pull request, with the commit it reviewed. A lane never reads
+  the other lane's comment;
+- the diff from that commit to the head, so it can tell whether the code behind an earlier item
+  has changed. After a rebase or force push there is no such diff, and every earlier item is tested
+  again;
+- the comments, line comments and reviews written by people with write or admin permission on the
+  repository. Comments by anyone without that permission, such as an outside contributor who opened
+  the pull request from a fork, and by bots are left out, so only someone who could change the code
+  can answer a finding. A comment that is only the `/ai-review` command is left out too.
+
+A lane with no earlier review gets none of this, so its first review is not affected by the
+discussion. That includes a lane whose last run gave no verdict or had its block rejected, since
+that run replaced its comment, and a lane whose earlier review was against a different base: after
+the pull request is retargeted, or the base branch is rewritten, the lane starts again. A base
+branch that only gained commits keeps the memory.
+
+Discovery uses the earlier rounds only to find candidates
+([`prompts/memory-discovery.md`](prompts/memory-discovery.md)); falsification decides them. There
+the lane uses the earlier rounds to stop repeating itself ([`prompts/memory.md`](prompts/memory.md)). The rules
+below apply to an item whose code has not changed; changed code is tested as it is now. An item a
+maintainer answered is checked against the code and, if the code supports the answer, listed under
+`Dropped` as answered. An item a maintainer accepted as a known limitation is listed as accepted.
+An unanswered item that still holds is reported again under its earlier title. A comment cannot
+tell the lane to pass a change: both blocks reach the model as untrusted data, like the diff.
+
+A maintainer's reply to one lane's finding is visible to both lanes, so a lane can learn of the
+other lane's finding from the reply.
+
 ## When it runs
 
 - **Same-repo pull requests:** on every push (`ai-review.yml`). Draft and Dependabot pull
@@ -35,8 +67,9 @@ them should be made required.
 - The reviewer scripts and prompts come from the base commit, or from the default branch for
   `/ai-review`. The one exception is a same-repo pull request whose base has no reviewer yet,
   such as the one that adds it. Its workflow file comes from the pull request anyway.
-- The pull request's title, description, diff and files reach the model wrapped in delimiters with a
-  random nonce, labelled as untrusted data. The model has no tools.
+- The pull request's title, description, diff and files, the lane's earlier review and the
+  maintainers' comments reach the model wrapped in delimiters with a random nonce, labelled as
+  untrusted data. The model has no tools.
 - Workflows start with no token permissions and grant each job only what it needs. Checkouts use
   `persist-credentials: false`, and actions are pinned to commits.
 - Python dependencies are installed with `--require-hashes` before any AWS credentials exist. The

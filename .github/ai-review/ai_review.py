@@ -5,7 +5,8 @@
 usage: ai_review.py --lane opus|gpt --data DIR --out DIR
 
 Reads the data written by fetch_pr.py and writes result.json and comment.md to --out. The lane sees
-only the pull request and its own passes, never another lane's output.
+the pull request, its own passes, its own last review of this pull request and the comments of
+people who can push to the repository. It never reads another lane's output.
 """
 
 import argparse
@@ -62,10 +63,55 @@ def code_context(data: pathlib.Path, nonce: str) -> str:
     return "\n\n".join(parts)
 
 
-def prompt(stage: str, head_sha: str, context: str, candidates: str | None = None, nonce: str = "") -> str:
+def memory_context(data: pathlib.Path, lane: str, nonce: str) -> str:
+    """What earlier rounds left: this lane's last review, what changed since, and maintainers' comments.
+
+    Returns "" when this lane has no earlier review, whatever else is on the pull request, so a
+    lane's first review reads exactly as it did without memory.
+    """
+    path = data / "memory.json"
+    if not path.exists():
+        return ""
+    memory = json.loads(path.read_text())
+    earlier = memory.get("earlier_reviews", {}).get(lane)
+    if not earlier or not re.fullmatch(r"[0-9a-f]{40}", earlier.get("head_sha", "")):
+        return ""
+    parts = [f"Your earlier review, of commit {earlier['head_sha']}:\n"
+             + untrusted("earlier-review", earlier["text"], nonce)]
+    since = memory.get("changes_since", {}).get(earlier["head_sha"], {})
+    if since.get("status") == "same":
+        parts.append("That is the commit under review now: no code has changed since your earlier review.")
+    elif since.get("status") == "diff":
+        if since.get("truncated"):
+            intro, cut = "Changes from that commit to this head, cut short:", "\n[diff truncated]"
+        else:
+            intro, cut = "Changes from that commit to this head. A file that does not appear here is unchanged:", ""
+        parts.append(intro + "\n" + untrusted("changes-since-earlier-review", since["diff"] + cut, nonce))
+    else:
+        parts.append("The changes since that commit are not available.")
+    talk = memory.get("discussion", {})
+    if talk.get("comments"):
+        lines = []
+        for c in talk["comments"]:
+            # the path is the pull request author's choice, not the commenter's: quoted, so a file name
+            # with a line break cannot pass itself off as another maintainer comment
+            where = f" on {json.dumps(c['where'])}" if c.get("where") else ""
+            lines.append(f"[{c['kind']} by {c['author']} at {c['at']}{where}]\n{c['body']}")
+        note = f" ({talk['omitted']} older ones left out)" if talk.get("omitted") else ""
+        parts.append(f"Comments by people who can push to this repository{note}:\n"
+                     + untrusted("discussion", "\n\n".join(lines), nonce))
+    return "\n\n".join(parts)
+
+
+def prompt(stage: str, head_sha: str, context: str, candidates: str | None = None, nonce: str = "",
+           memory: str = "") -> str:
     rubric = (HERE / "prompts" / "rubric.md").read_text()
     instructions = (HERE / "prompts" / f"{stage}.md").read_text()
     body = [instructions, rubric, f"Head SHA: {head_sha}", context]
+    if memory:
+        # discovery uses the earlier rounds to find candidates; only falsification gets the rules that drop them
+        rules = "memory-discovery.md" if stage == "discovery" else "memory.md"
+        body += [(HERE / "prompts" / rules).read_text(), memory]
     if candidates is not None:
         body.append("First-pass candidates:\n" + untrusted("candidates", candidates, nonce))
     return "\n\n".join(body)
@@ -250,11 +296,13 @@ def main():
                           config=Config(read_timeout=900, retries={"max_attempts": 4, "mode": "adaptive"}))
     nonce = secrets.token_hex(8)
     context = code_context(data, nonce)
+    memory = memory_context(data, a.lane, nonce)
 
-    discovery, u1 = converse(client, model, prompt("discovery", head_sha, context))
+    discovery, u1 = converse(client, model, prompt("discovery", head_sha, context, memory=memory))
     usage = {k: u1[k] for k in u1}
     if has_marker(discovery, "AI-DISCOVERY", head_sha):
-        review, u2 = converse(client, model, prompt("falsification", head_sha, context, discovery, nonce))
+        review, u2 = converse(client, model,
+                              prompt("falsification", head_sha, context, discovery, nonce, memory=memory))
         usage = {k: usage[k] + u2[k] for k in usage}
     else:
         review = ""
