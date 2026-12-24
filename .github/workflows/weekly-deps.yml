@@ -1,0 +1,253 @@
+# Every Monday, refreshes pnpm-lock.yaml and every uv.lock to the newest versions the manifests' ranges allow that
+# are at least COOLDOWN_DAYS old, opens a pull request on chore/weekly-deps-<date>, and waits for that PR's checks.
+# The deploy and e2e run in the usual PR pipeline (PR Build, then branch-env.yml), so this workflow holds no AWS
+# credentials and never builds the updated code itself. When the update, the build or the e2e fails, it opens (or
+# comments on) an issue that asks @aws-latam-pace-blueprint-maintainer to fix it.
+#
+# The push and the PR use DEPS_UPDATE_TOKEN, a fine-grained PAT of a user with write permission on this
+# repository (Contents and Pull requests: read and write), stored in the deps-update environment. A push or PR
+# made with GITHUB_TOKEN would not start PR Build, and gate.py never auto-deploys a PR authored by a bot.
+name: Weekly dependency update
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: weekly-deps
+  cancel-in-progress: false
+
+env:
+  ISSUE_TITLE: Weekly dependency update failed
+  COOLDOWN_DAYS: "7"
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # above the sum of the command timeouts in "Update the lockfiles" (5 + 3 x 2 x 3 = 23 minutes) plus setup, so a
+    # slow resolve fails the step (and opens the issue) before the job would end cancelled
+    timeout-minutes: 45
+    environment: deps-update
+    permissions:
+      contents: read
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+    steps:
+      - name: Check the token
+        env:
+          GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
+        # fine-grained tokens expire: an expired or revoked one fails here, so the report job opens the issue
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::DEPS_UPDATE_TOKEN is not set on the deps-update environment."; exit 1; }
+          timeout 60 gh api user --jq .login > /dev/null \
+            || { echo "::error::GitHub refused DEPS_UPDATE_TOKEN. It may have expired or been revoked; rotate it."; exit 1; }
+          push=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY" --jq .permissions.push) || push=""
+          [ "$push" = true ] \
+            || { echo "::error::The DEPS_UPDATE_TOKEN user has no write permission on $GITHUB_REPOSITORY."; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # An open update PR may hold a fix in progress; a new one would compete with it. Only same-repository PRs
+      # count (only users with write can push such a branch), so a fork PR with a matching branch name cannot stop
+      # the weekly update. The author is not checked, so a change of token owner does not open a second PR.
+      - name: Skip while an earlier update PR is open
+        id: open
+        env:
+          GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
+        run: |
+          open=$(gh pr list --state open --limit 200 --json number,headRefName,isCrossRepository \
+            --jq '[.[] | select(.headRefName | test("^chore/weekly-deps-[0-9]{4}-[0-9]{2}-[0-9]{2}$")) | select(.isCrossRepository | not)][0].number // empty')
+          if [ -n "$open" ]; then
+            echo "::notice::PR #$open from an earlier week is still open; merge or close it first."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.open.outputs.skip != 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: steps.open.outputs.skip != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - if: steps.open.outputs.skip != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: false
+
+      # No dependency code runs here (--ignore-scripts, --no-build), so nothing can tamper with the later token steps.
+      # --no-save keeps package.json unchanged; the lockfile comes out the same as a fresh resolve without it.
+      # The cooldown applies to new versions only: a version already locked is kept even when it is younger (see
+      # .github/scripts/deps-cooldown.py). The pnpm settings go in a config file outside the checkout, so no
+      # repository file other than the lockfiles changes.
+      - name: Update the lockfiles
+        if: steps.open.outputs.skip != 'true'
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/xdg"
+          mkdir -p "$XDG_CONFIG_HOME/pnpm"
+          python3 .github/scripts/deps-cooldown.py pnpm-config --lock pnpm-lock.yaml --days "$COOLDOWN_DAYS" \
+            > "$XDG_CONFIG_HOME/pnpm/config.yaml"
+          [ "$(pnpm config get minimumReleaseAge)" = "$((COOLDOWN_DAYS * 1440))" ] \
+            || { echo "::error::pnpm did not read the cooldown from $XDG_CONFIG_HOME/pnpm/config.yaml"; exit 1; }
+          # timeout: a hung resolve fails the job, which opens the issue; hitting timeout-minutes would not
+          timeout 300 pnpm update -r --no-save --lockfile-only --ignore-scripts
+          cutoff=$(date -u -d "$COOLDOWN_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
+          for lock in $(git ls-files '*uv.lock'); do
+            dir=$(dirname "$lock")
+            git show "HEAD:$lock" > "$RUNNER_TEMP/before.lock"
+            # a failure here must stop the job: without these arguments uv would downgrade young locked versions
+            args=$(python3 .github/scripts/deps-cooldown.py uv-args --lock "$lock" --cutoff "$cutoff")
+            keep=()
+            [ -z "$args" ] || mapfile -t keep <<<"$args"
+            timeout 180 uv lock --upgrade --no-build --exclude-newer "$cutoff" "${keep[@]}" --directory "$dir"
+            python3 .github/scripts/deps-cooldown.py strip-uv-options --lock "$lock"
+            timeout 180 uv lock --check --no-build --directory "$dir"
+            # the per-package exemptions above are wider than one version; this keeps the rule exact
+            python3 .github/scripts/deps-cooldown.py uv-verify --lock "$lock" --before "$RUNNER_TEMP/before.lock" \
+              --cutoff "$cutoff"
+          done
+          changed=$(git status --porcelain | grep -v -E '^ M (pnpm-lock\.yaml|(.*/)?uv\.lock)$' || true)
+          [ -z "$changed" ] || { echo "::error::the update changed files other than the lockfiles:"; echo "$changed"; exit 1; }
+
+      - name: Push and open the pull request
+        id: pr
+        if: steps.open.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if git diff --quiet; then
+            echo "::notice::Every lockfile is already up to date."
+            exit 0
+          fi
+          branch="chore/weekly-deps-$(date -u +%F)"
+          user=$(gh api user --jq '"\(.login) \(.id)"')
+          read -r login id <<<"$user"
+          gh auth setup-git
+          git switch -c "$branch"
+          git add -- pnpm-lock.yaml '*uv.lock'
+          git -c user.name="$login" -c user.email="$id+$login@users.noreply.github.com" \
+            commit -qm "chore(deps): refresh lockfiles"
+          git push --force origin "$branch" # a closed PR from today may have left the branch
+          url=$(gh pr create --base main --head "$branch" --title "chore(deps): weekly lockfile refresh" \
+            --body "Refreshes \`pnpm-lock.yaml\` and every \`uv.lock\` to the newest versions the ranges in package.json and pyproject.toml allow, taking only versions at least $COOLDOWN_DAYS days old. Opened by $RUN_URL.")
+          echo "::notice::Opened $url"
+          pr=${url##*/}
+          [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { echo "::error::could not read the PR number from '$url'"; exit 1; }
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+  # Waits for PR Build's "build", CI checks' "checks" (only when .github/, e2e/ or notebooks/ changed) and the e2e
+  # check, which branch-env.yml posts only after "build" succeeds. Each poll reads the PR's current head, so a fix
+  # pushed while this waits is the commit that counts. The AI review lanes and CodeQL are not waited on: the lanes
+  # are advisory, and CodeQL scans this repository's code, which a lockfile refresh does not change. The branch env
+  # installs the CDK CLI and the e2e and notebooks dependencies from main's lockfiles, so the refreshed e2e/ and
+  # notebooks/ locks are tested only by "checks" (lint, an offline test and the configure script's imports).
+  wait:
+    needs: update
+    if: needs.update.outputs.pr != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    permissions:
+      checks: read
+      pull-requests: read
+    outputs:
+      failed: ${{ steps.checks.outputs.failed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ needs.update.outputs.pr }}
+    steps:
+      - name: Wait for the build and e2e checks
+        id: checks
+        env:
+          # ok, pending, or failed=<name (conclusion), ...>. Only check runs from GitHub Actions count, so a check of
+          # the same name from another app cannot pass.
+          STATUS: >-
+            [.check_runs[] | select(.app.slug == "github-actions")
+              | select(.name | IN("build", "checks", "Branch env: deploy + e2e"))] as $r
+            | [$r[] | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))
+              | "\(.name) (\(.conclusion))"] as $bad
+            | if ($bad | length) > 0 then "failed=" + ($bad | join(", "))
+              elif any($r[]; .name == "Branch env: deploy + e2e") and all($r[]; .status == "completed") then "ok"
+              else "pending" end
+        run: |
+          deadline=$((SECONDS + 4 * 3600))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            sleep 60
+            pr=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.state, (.merged | tostring), .head.sha] | join(" ")') \
+              || { echo "::warning::PR query failed; retrying"; continue; }
+            read -r pr_state merged sha <<<"$pr"
+            if [ "$pr_state" != open ]; then
+              echo "::notice::PR #$PR was closed (merged: $merged) before its checks finished."
+              exit 0
+            fi
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::warning::unexpected head SHA; retrying"; continue; }
+            state=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?filter=latest&per_page=100" \
+              --jq "$STATUS") || { echo "::warning::check-runs query failed; retrying"; continue; }
+            [ "$state" != pending ] || continue
+            # a close or a push between the two reads makes this result stale
+            now=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.state, .head.sha] | join(" ")') \
+              || { echo "::warning::PR query failed; retrying"; continue; }
+            if [ "${now%% *}" != open ]; then
+              echo "::notice::PR #$PR was closed before its checks finished."
+              exit 0
+            fi
+            [ "$now" = "open $sha" ] || continue # a new head: poll it
+            case "$state" in
+              ok) echo "::notice::The update PR built, deployed and passed e2e at $sha."; exit 0 ;;
+              failed=*) echo "failed=${state#failed=} at ${sha:0:12}" >> "$GITHUB_OUTPUT"; echo "::error::${state#failed=}"; exit 1 ;;
+            esac
+          done
+          # a PR closed during the last poll is not a failure
+          final=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .state) || final=open
+          if [ "$final" != open ]; then
+            echo "::notice::PR #$PR was closed before its checks finished."
+            exit 0
+          fi
+          echo "failed=its checks did not finish within 4 hours" >> "$GITHUB_OUTPUT"
+          echo "::error::The checks did not finish within 4 hours."
+          exit 1
+
+  report:
+    needs: [update, wait]
+    if: always() && (needs.update.result == 'failure' || needs.wait.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ needs.update.outputs.pr }}
+      FAILED: ${{ needs.wait.outputs.failed }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the issue
+        run: |
+          if [ -n "$PR" ]; then
+            what="PR #$PR failed: ${FAILED:-the wait for its checks ended without a result}."
+            ask="Fix it with commits on that PR's branch, following AGENTS.md, until its checks pass, then close this issue."
+          else
+            what="The workflow failed before it opened a PR, or while opening one (check for an open chore/weekly-deps-* PR)."
+            ask="Find the cause in the run log and open a PR that fixes it, or tell the maintainers if it needs a setting or secret."
+          fi
+          body="@aws-latam-pace-blueprint-maintainer the weekly dependency update needs a fix. $what
+
+          $ask
+
+          Run: $RUN_URL
+
+          Strands Factory does not act on mentions by github-actions[bot]; a maintainer comments \`@aws-latam-pace-blueprint-maintainer please fix this\` to start it."
+          # Only this workflow's own issue counts, so an issue someone else titled the same does not collect the reports.
+          issue=$(gh issue list --state open --search "author:app/github-actions in:title \"$ISSUE_TITLE\"" \
+            --json number,title --jq "[.[] | select(.title == \"$ISSUE_TITLE\")][0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$body"
+          fi
