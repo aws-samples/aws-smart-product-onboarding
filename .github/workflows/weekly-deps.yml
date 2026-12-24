@@ -203,6 +203,12 @@ jobs:
               failed=*) echo "failed=${state#failed=} at ${sha:0:12}" >> "$GITHUB_OUTPUT"; echo "::error::${state#failed=}"; exit 1 ;;
             esac
           done
+          # a PR closed during the last poll is not a failure
+          final=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .state) || final=open
+          if [ "$final" != open ]; then
+            echo "::notice::PR #$PR was closed before its checks finished."
+            exit 0
+          fi
           echo "failed=its checks did not finish within 4 hours" >> "$GITHUB_OUTPUT"
           echo "::error::The checks did not finish within 4 hours."
           exit 1
