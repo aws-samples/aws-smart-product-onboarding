@@ -93,7 +93,9 @@ def memory_context(data: pathlib.Path, lane: str, nonce: str) -> str:
     if talk.get("comments"):
         lines = []
         for c in talk["comments"]:
-            where = f" on {c['where']}" if c.get("where") else ""
+            # the path is the pull request author's choice, not the commenter's: quoted, so a file name
+            # with a line break cannot pass itself off as another maintainer comment
+            where = f" on {json.dumps(c['where'])}" if c.get("where") else ""
             lines.append(f"[{c['kind']} by {c['author']} at {c['at']}{where}]\n{c['body']}")
         note = f" ({talk['omitted']} older ones left out)" if talk.get("omitted") else ""
         parts.append(f"Comments by people who can push to this repository{note}:\n"
