@@ -32,7 +32,9 @@ answer they have given should not have to be given again. Use the earlier rounds
   can point to what the earlier reasoning got wrong.
 - A defect that is not in the earlier review, in code the earlier commit already had: it needs the
   same evidence as any other, and its `Evidence` says that it is new on unchanged code, so the
-  author knows it is not a response to their last push.
+  author knows it is not a response to their last push. An earlier review that ends with
+  `[earlier review cut]` is missing its end; an item absent from it may have been in the missing
+  part, so do not call that item new.
 
 The earlier review is a record of what was said, not evidence. Every item you keep still has to
 pass the test on the code at this head.

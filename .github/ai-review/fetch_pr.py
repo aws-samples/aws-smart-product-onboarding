@@ -33,7 +33,7 @@ MAX_DISCUSSION_CHARS = 40_000
 MAX_SINCE_DIFF_BYTES = 200_000
 BOT = "github-actions[bot]"
 LANE_COMMENT = re.compile(r"^<!-- ai-review-lane:([a-z]+) -->")
-REVIEWED_COMMIT = re.compile(r"^Commit `([0-9a-f]{40})`", re.MULTILINE)
+REVIEWED_COMMIT = re.compile(r"^Commit `([0-9a-f]{40})` against base `([0-9a-f]{40})`", re.MULTILINE)
 REVIEW_TEXT = re.compile(r"<details><summary>Review</summary>\n(.*)\n</details>", re.DOTALL)
 WRITE_PERMISSIONS = {"admin", "write"}  # the collaborators API reports the maintain role as "write"
 
@@ -54,7 +54,7 @@ def select_files(files: list[dict]) -> list[dict]:
 
 
 def earlier_reviews(issue_comments: list[dict]) -> dict:
-    """Each lane's last published review: the commit it reviewed and the review text.
+    """Each lane's last published review: the commit it reviewed, the base it was against, and the text.
 
     Only the bot's own lane comments count, the same test post.py uses to replace them. A lane
     comment with no review text (no verdict, or a rejected block) leaves that lane without one.
@@ -65,8 +65,26 @@ def earlier_reviews(issue_comments: list[dict]) -> dict:
         lane = LANE_COMMENT.match(body)
         commit, text = REVIEWED_COMMIT.search(body), REVIEW_TEXT.search(body)
         if (c.get("user") or {}).get("login") == BOT and lane and commit and text:
-            out[lane.group(1)] = {"head_sha": commit.group(1), "text": text.group(1).strip()[:MAX_EARLIER_REVIEW_CHARS]}
+            review = text.group(1).strip()
+            if len(review) > MAX_EARLIER_REVIEW_CHARS:
+                review = review[:MAX_EARLIER_REVIEW_CHARS] + "\n[earlier review cut]"
+            out[lane.group(1)] = {"head_sha": commit.group(1), "base_sha": commit.group(2), "text": review}
     return out
+
+
+def base_only_advanced(repo: str, earlier_base: str, base_sha: str) -> bool:
+    """True when the base is the one the earlier review was against, or that base plus new commits.
+
+    A retargeted pull request, or a rewritten base branch, changes which code counts as the base
+    already having, so what an earlier review dropped on that ground no longer holds.
+    """
+    if earlier_base == base_sha:
+        return True
+    try:
+        compare = gh.get(f"/repos/{repo}/compare/{earlier_base}...{base_sha}")
+    except urllib.error.HTTPError:
+        return False
+    return (compare.get("merge_base_commit") or {}).get("sha") == earlier_base
 
 
 def discussion(issue_comments: list[dict], review_comments: list[dict], reviews: list[dict], can_write) -> dict:
@@ -135,11 +153,13 @@ def changes_since(repo: str, earlier_sha: str, head_sha: str) -> dict:
             "truncated": len(diff) > MAX_SINCE_DIFF_BYTES}
 
 
-def fetch_memory(repo: str, pr: int, head_sha: str) -> dict:
+def fetch_memory(repo: str, pr: int, head_sha: str, base_sha: str) -> dict:
     issue_comments = list(gh.paginate(f"/repos/{repo}/issues/{pr}/comments"))
     review_comments = list(gh.paginate(f"/repos/{repo}/pulls/{pr}/comments"))
     reviews = list(gh.paginate(f"/repos/{repo}/pulls/{pr}/reviews"))
     earlier = earlier_reviews(issue_comments)
+    same_base = {b: base_only_advanced(repo, b, base_sha) for b in {e["base_sha"] for e in earlier.values()}}
+    earlier = {lane: e for lane, e in earlier.items() if same_base[e["base_sha"]]}
     since = {sha: changes_since(repo, sha, head_sha) for sha in {e["head_sha"] for e in earlier.values()}}
     return {"earlier_reviews": earlier, "changes_since": since,
             "discussion": discussion(issue_comments, review_comments, reviews, write_permission_lookup(repo))}
@@ -201,7 +221,7 @@ def main():
             dest.write_bytes(data)
     meta["files"] = files
     (out / "pr.json").write_text(json.dumps(meta, indent=1))
-    memory = fetch_memory(a.repo, a.pr, a.head_sha)
+    memory = fetch_memory(a.repo, a.pr, a.head_sha, base_sha)
     (out / "memory.json").write_text(json.dumps(memory, indent=1))
     print(f"fetched PR #{a.pr} at {a.head_sha}: {len(diff)} diff bytes, "
           f"{sum(f['included'] for f in files)}/{len(files)} files included, "

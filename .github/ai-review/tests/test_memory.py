@@ -35,7 +35,7 @@ def human(login: str, body: str, at: str = "2026-01-01T00:00:00Z", **extra) -> d
 class EarlierReviews(unittest.TestCase):
     def test_reads_the_comment_the_lane_itself_rendered(self):
         got = fetch_pr.earlier_reviews([lane_comment("opus"), lane_comment("gpt")])
-        self.assertEqual(got["opus"], {"head_sha": SHA, "text": REVIEW})
+        self.assertEqual(got["opus"], {"head_sha": SHA, "base_sha": OTHER, "text": REVIEW})
         self.assertEqual(set(got), {"opus", "gpt"})
 
     def test_only_the_bots_lane_comment_counts(self):
@@ -49,7 +49,15 @@ class EarlierReviews(unittest.TestCase):
 
     def test_review_text_is_cut_to_the_limit(self):
         long = lane_comment("gpt", review=REVIEW + "\n" + "word " * 12_000)
-        self.assertEqual(len(fetch_pr.earlier_reviews([long])["gpt"]["text"]), fetch_pr.MAX_EARLIER_REVIEW_CHARS)
+        text = fetch_pr.earlier_reviews([long])["gpt"]["text"]
+        self.assertTrue(text.endswith("\n[earlier review cut]"))
+        self.assertEqual(len(text), fetch_pr.MAX_EARLIER_REVIEW_CHARS + len("\n[earlier review cut]"))
+        self.assertNotIn("[earlier review cut]", fetch_pr.earlier_reviews([lane_comment("gpt")])["gpt"]["text"])
+
+    def test_a_comment_naming_no_base_leaves_no_earlier_review(self):
+        no_base = lane_comment("opus")
+        no_base["body"] = no_base["body"].replace(f"against base `{OTHER}`", "against base `unknown`")
+        self.assertEqual(fetch_pr.earlier_reviews([no_base]), {})
 
 
 class Discussion(unittest.TestCase):
@@ -152,9 +160,39 @@ class ChangesSince(unittest.TestCase):
         both = [lane_comment("opus"), lane_comment("gpt")]  # both lanes reviewed SHA
         with mock.patch.object(fetch_pr.gh, "paginate", side_effect=[both, [], []]), \
                 mock.patch.object(fetch_pr.gh, "get", side_effect=[{"merge_base_commit": {"sha": SHA}}, b"D"]) as get:
-            memory = fetch_pr.fetch_memory("o/r", 1, OTHER)
+            memory = fetch_pr.fetch_memory("o/r", 1, OTHER, base_sha=OTHER)  # the base the lanes reviewed against
         self.assertEqual(memory["changes_since"], {SHA: {"status": "diff", "diff": "D", "truncated": False}})
         self.assertEqual(get.call_count, 2)
+
+
+NEW_BASE = "b" * 40
+
+
+class BaseChanged(unittest.TestCase):
+    def test_a_base_that_only_gained_commits_keeps_the_memory(self):
+        with mock.patch.object(fetch_pr.gh, "get", return_value={"merge_base_commit": {"sha": OTHER}}) as get:
+            self.assertTrue(fetch_pr.base_only_advanced("o/r", OTHER, NEW_BASE))
+        self.assertIn(f"/compare/{OTHER}...{NEW_BASE}", get.call_args.args[0])
+
+    def test_the_same_base_needs_no_request(self):
+        with mock.patch.object(fetch_pr.gh, "get") as get:
+            self.assertTrue(fetch_pr.base_only_advanced("o/r", OTHER, OTHER))
+            get.assert_not_called()
+
+    def test_a_retargeted_or_rewritten_base_does_not(self):
+        with mock.patch.object(fetch_pr.gh, "get", return_value={"merge_base_commit": {"sha": "c" * 40}}):
+            self.assertFalse(fetch_pr.base_only_advanced("o/r", OTHER, NEW_BASE))
+        gone = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        with mock.patch.object(fetch_pr.gh, "get", side_effect=gone):
+            self.assertFalse(fetch_pr.base_only_advanced("o/r", OTHER, NEW_BASE))
+
+    def test_fetch_memory_forgets_a_review_against_another_base(self):
+        both = [lane_comment("opus"), lane_comment("gpt")]  # both reviewed against base OTHER
+        with mock.patch.object(fetch_pr.gh, "paginate", side_effect=[both, [], []]), \
+                mock.patch.object(fetch_pr.gh, "get", return_value={"merge_base_commit": {"sha": "c" * 40}}) as get:
+            memory = fetch_pr.fetch_memory("o/r", 1, SHA, base_sha=NEW_BASE)
+        self.assertEqual((memory["earlier_reviews"], memory["changes_since"]), ({}, {}))
+        self.assertEqual(get.call_count, 1)  # one base check for both lanes, and no diff for a forgotten review
 
 
 EARLIER = {"opus": {"head_sha": OTHER, "text": "OPUS SAID"}}
@@ -229,6 +267,15 @@ class MemoryInThePrompt(unittest.TestCase):
         self.assertLess(text.index("CODE"), text.index("## Earlier rounds"))
         self.assertLess(text.index("## Earlier rounds"), text.index("MEMORY"))
         self.assertLess(text.index("MEMORY"), text.index("First-pass candidates"))
+
+    def test_only_falsification_gets_the_rules_that_drop_an_item(self):
+        discovery = ai_review.prompt("discovery", SHA, "CODE", memory="MEMORY")
+        falsification = ai_review.prompt("falsification", SHA, "CODE", "CANDS", "n1", memory="MEMORY")
+        for rule in ("do not raise the item again", "keep it dropped", "as accepted"):
+            self.assertIn(rule, falsification)
+            self.assertNotIn(rule, discovery)
+        self.assertIn("for finding candidates, not for deciding them", discovery)
+        self.assertIn("MEMORY", discovery)
 
 
 if __name__ == "__main__":

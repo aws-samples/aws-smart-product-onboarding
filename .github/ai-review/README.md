@@ -29,14 +29,19 @@ A lane that has reviewed the pull request before is also shown:
   has changed. After a rebase or force push there is no such diff, and every earlier item is tested
   again;
 - the comments, line comments and reviews written by people with write or admin permission on the
-  repository. Comments by anyone else, including the author of a fork pull request, and by bots are
-  left out, so only someone who could change the code can answer a finding. A comment that is only
-  the `/ai-review` command is left out too.
+  repository. Comments by anyone without that permission, such as an outside contributor who opened
+  the pull request from a fork, and by bots are left out, so only someone who could change the code
+  can answer a finding. A comment that is only the `/ai-review` command is left out too.
 
 A lane with no earlier review gets none of this, so its first review is not affected by the
-discussion.
+discussion. That includes a lane whose last run gave no verdict or had its block rejected, since
+that run replaced its comment, and a lane whose earlier review was against a different base: after
+the pull request is retargeted, or the base branch is rewritten, the lane starts again. A base
+branch that only gained commits keeps the memory.
 
-The lane uses these to stop repeating itself ([`prompts/memory.md`](prompts/memory.md)). The rules
+Discovery uses the earlier rounds only to find candidates
+([`prompts/memory-discovery.md`](prompts/memory-discovery.md)); falsification decides them. There
+the lane uses the earlier rounds to stop repeating itself ([`prompts/memory.md`](prompts/memory.md)). The rules
 below apply to an item whose code has not changed; changed code is tested as it is now. An item a
 maintainer answered is checked against the code and, if the code supports the answer, listed under
 `Dropped` as answered. An item a maintainer accepted as a known limitation is listed as accepted.

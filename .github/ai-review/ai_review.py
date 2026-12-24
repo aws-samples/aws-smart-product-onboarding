@@ -107,7 +107,9 @@ def prompt(stage: str, head_sha: str, context: str, candidates: str | None = Non
     instructions = (HERE / "prompts" / f"{stage}.md").read_text()
     body = [instructions, rubric, f"Head SHA: {head_sha}", context]
     if memory:
-        body += [(HERE / "prompts" / "memory.md").read_text(), memory]
+        # discovery uses the earlier rounds to find candidates; only falsification gets the rules that drop them
+        rules = "memory-discovery.md" if stage == "discovery" else "memory.md"
+        body += [(HERE / "prompts" / rules).read_text(), memory]
     if candidates is not None:
         body.append("First-pass candidates:\n" + untrusted("candidates", candidates, nonce))
     return "\n\n".join(body)
