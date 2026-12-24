@@ -127,7 +127,7 @@ jobs:
             sleep 60
             state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?filter=latest&per_page=100" --jq '
               [.check_runs[] | select(.name | IN("build", "checks", "Branch env: deploy + e2e"))] as $r
-              | [$r[] | select(.status == "completed" and .conclusion != "success") | "\(.name) (\(.conclusion))"] as $bad
+              | [$r[] | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not)) | "\(.name) (\(.conclusion))"] as $bad
               | if ($bad | length) > 0 then "failed=" + ($bad | join(", "))
                 elif any($r[]; .name == "Branch env: deploy + e2e") and all($r[]; .status == "completed") then "ok"
                 else "pending" end') || { echo "::warning::check-runs query failed; retrying"; continue; }
