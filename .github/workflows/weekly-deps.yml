@@ -28,7 +28,9 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # above the sum of the command timeouts in "Update the lockfiles" (5 + 3 x 2 x 3 = 23 minutes) plus setup, so a
+    # slow resolve fails the step (and opens the issue) before the job would end cancelled
+    timeout-minutes: 45
     environment: deps-update
     permissions:
       contents: read
@@ -44,18 +46,16 @@ jobs:
         with:
           persist-credentials: false
 
-      # An open update PR may hold a fix in progress; a new one would compete with it. Only this workflow's own
-      # PRs count (same repository, opened by the token's user), so a fork PR with a matching branch name cannot
-      # stop the weekly update.
+      # An open update PR may hold a fix in progress; a new one would compete with it. Only same-repository PRs
+      # count (only users with write can push such a branch), so a fork PR with a matching branch name cannot stop
+      # the weekly update. The author is not checked, so a change of token owner does not open a second PR.
       - name: Skip while an earlier update PR is open
         id: open
         env:
           GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
         run: |
-          login=$(gh api user --jq .login)
-          open=$(gh pr list --state open --limit 200 --json number,headRefName,isCrossRepository,author \
-            --jq "[.[] | select(.headRefName | startswith(\"chore/weekly-deps-\")) | select(.isCrossRepository | not)
-                  | select(.author.login == \"$login\")][0].number // empty")
+          open=$(gh pr list --state open --limit 200 --json number,headRefName,isCrossRepository \
+            --jq '[.[] | select(.headRefName | startswith("chore/weekly-deps-")) | select(.isCrossRepository | not)][0].number // empty')
           if [ -n "$open" ]; then
             echo "::notice::PR #$open from an earlier week is still open; merge or close it first."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -89,17 +89,21 @@ jobs:
           [ "$(pnpm config get minimumReleaseAge)" = "$((COOLDOWN_DAYS * 1440))" ] \
             || { echo "::error::pnpm did not read the cooldown from $XDG_CONFIG_HOME/pnpm/config.yaml"; exit 1; }
           # timeout: a hung resolve fails the job, which opens the issue; hitting timeout-minutes would not
-          timeout 600 pnpm update -r --no-save --lockfile-only --ignore-scripts
+          timeout 300 pnpm update -r --no-save --lockfile-only --ignore-scripts
           cutoff=$(date -u -d "$COOLDOWN_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
           for lock in $(git ls-files '*uv.lock'); do
             dir=$(dirname "$lock")
+            git show "HEAD:$lock" > "$RUNNER_TEMP/before.lock"
             # a failure here must stop the job: without these arguments uv would downgrade young locked versions
             args=$(python3 .github/scripts/deps-cooldown.py uv-args --lock "$lock" --cutoff "$cutoff")
             keep=()
             [ -z "$args" ] || mapfile -t keep <<<"$args"
-            timeout 300 uv lock --upgrade --no-build --exclude-newer "$cutoff" "${keep[@]}" --directory "$dir"
+            timeout 180 uv lock --upgrade --no-build --exclude-newer "$cutoff" "${keep[@]}" --directory "$dir"
             python3 .github/scripts/deps-cooldown.py strip-uv-options --lock "$lock"
-            timeout 300 uv lock --check --no-build --directory "$dir"
+            timeout 180 uv lock --check --no-build --directory "$dir"
+            # the per-package exemptions above are wider than one version; this keeps the rule exact
+            python3 .github/scripts/deps-cooldown.py uv-verify --lock "$lock" --before "$RUNNER_TEMP/before.lock" \
+              --cutoff "$cutoff"
           done
           changed=$(git status --porcelain | grep -v -E '^ M (pnpm-lock\.yaml|(.*/)?uv\.lock)$' || true)
           [ -z "$changed" ] || { echo "::error::the update changed files other than the lockfiles:"; echo "$changed"; exit 1; }
@@ -127,7 +131,9 @@ jobs:
           url=$(gh pr create --base main --head "$branch" --title "chore(deps): weekly lockfile refresh" \
             --body "Refreshes \`pnpm-lock.yaml\` and every \`uv.lock\` to the newest versions the ranges in package.json and pyproject.toml allow, taking only versions at least $COOLDOWN_DAYS days old. Opened by $RUN_URL.")
           echo "::notice::Opened $url"
-          echo "pr=$(gh pr view "$branch" --json number --jq .number)" >> "$GITHUB_OUTPUT"
+          pr=${url##*/}
+          [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { echo "::error::could not read the PR number from '$url'"; exit 1; }
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
 
   # Waits for PR Build's "build", CI checks' "checks" (only when .github/, e2e/ or notebooks/ changed) and the e2e
   # check, which branch-env.yml posts only after "build" succeeds. Each poll reads the PR's current head, so a fix
@@ -176,6 +182,11 @@ jobs:
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::warning::unexpected head SHA; retrying"; continue; }
             state=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?filter=latest&per_page=100" \
               --jq "$STATUS") || { echo "::warning::check-runs query failed; retrying"; continue; }
+            [ "$state" != pending ] || continue
+            # a push between the two reads makes this result stale: poll the new head instead
+            now=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.sha') \
+              || { echo "::warning::PR query failed; retrying"; continue; }
+            [ "$now" = "$sha" ] || continue
             case "$state" in
               ok) echo "::notice::The update PR built, deployed and passed e2e at $sha."; exit 0 ;;
               failed=*) echo "failed=${state#failed=} at ${sha:0:12}" >> "$GITHUB_OUTPUT"; echo "::error::${state#failed=}"; exit 1 ;;
@@ -205,7 +216,7 @@ jobs:
             what="PR #$PR failed: ${FAILED:-the wait for its checks ended without a result}."
             ask="Fix it with commits on that PR's branch, following AGENTS.md, until its checks pass, then close this issue."
           else
-            what="The workflow failed before it opened a PR."
+            what="The workflow failed before it opened a PR, or while opening one (check for an open chore/weekly-deps-* PR)."
             ask="Find the cause in the run log and open a PR that fixes it, or tell the maintainers if it needs a setting or secret."
           fi
           body="@aws-latam-pace-blueprint-maintainer the weekly dependency update needs a fix. $what

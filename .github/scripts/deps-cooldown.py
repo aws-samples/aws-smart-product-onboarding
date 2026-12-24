@@ -8,7 +8,9 @@ second part:
   - pnpm 12 fails the whole update when a locked entry is younger than minimumReleaseAge, so every locked
     name@version goes into minimumReleaseAgeExclude.
   - uv's --exclude-newer also applies to locked versions and would downgrade them, so a package whose locked
-    version is younger than the cutoff gets --exclude-newer-package up to that version's upload time.
+    version is younger than the cutoff gets --exclude-newer-package up to that version's upload time. That
+    exemption covers the whole package, so uv-verify then fails the update if any version that was not locked
+    before is younger than the cutoff.
 uv records these options in uv.lock's [options] table; strip-uv-options removes them afterwards (and keeps any
 other option), so the committed lockfile carries no cooldown setting for later `uv lock` runs to follow.
 
@@ -17,6 +19,7 @@ Reads lockfiles only (stdlib); runs no package code.
 usage:
   deps-cooldown.py pnpm-config  --lock pnpm-lock.yaml --days N             prints a pnpm config.yaml
   deps-cooldown.py uv-args      --lock uv.lock --cutoff 2026-01-01T00:00:00Z  prints one uv argument per line
+  deps-cooldown.py uv-verify    --lock uv.lock --before old.lock --cutoff T  exit 1 if a new version is too young
   deps-cooldown.py strip-uv-options --lock uv.lock                         rewrites the file in place
 """
 
@@ -69,6 +72,25 @@ def uv_args(lock_text: str, cutoff: str) -> list[str]:
     ]
 
 
+def _versions(lock_text: str) -> dict[tuple[str, str], list[dt.datetime]]:
+    """(name, version) -> upload times of its files, for every registry package in a uv.lock."""
+    out = {}
+    for pkg in tomllib.loads(lock_text).get("package", []):
+        dists = ([pkg["sdist"]] if "sdist" in pkg else []) + pkg.get("wheels", [])
+        out[(pkg["name"], pkg.get("version", ""))] = [_parse_ts(d["upload-time"]) for d in dists if "upload-time" in d]
+    return out
+
+
+def uv_verify(lock_text: str, before_text: str, cutoff: str) -> list[str]:
+    """Versions new in the lockfile whose first file was uploaded after the cutoff (should be none)."""
+    limit, before = _parse_ts(cutoff), _versions(before_text)
+    return [
+        f"{name}=={version} (uploaded {min(times):%Y-%m-%dT%H:%M:%SZ})"
+        for (name, version), times in sorted(_versions(lock_text).items())
+        if (name, version) not in before and times and min(times) > limit
+    ]
+
+
 COOLDOWN_KEYS = ("exclude-newer", "exclude-newer-span")
 
 
@@ -92,13 +114,22 @@ def strip_uv_options(lock_text: str) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["pnpm-config", "uv-args", "strip-uv-options"])
+    ap.add_argument("command", choices=["pnpm-config", "uv-args", "uv-verify", "strip-uv-options"])
     ap.add_argument("--lock", required=True)
+    ap.add_argument("--before")
     ap.add_argument("--days", type=int)
     ap.add_argument("--cutoff")
     args = ap.parse_args(argv)
     with open(args.lock, encoding="utf-8") as f:
         text = f.read()
+    if args.command == "uv-verify":
+        if not args.cutoff or not args.before:
+            ap.error("--cutoff and --before are required")
+        with open(args.before, encoding="utf-8") as f:
+            young = uv_verify(text, f.read(), args.cutoff)
+        for item in young:
+            print(f"::error::{args.lock}: {item} is younger than the cooldown")
+        return 1 if young else 0
     if args.command == "pnpm-config":
         if not args.days or args.days < 1:
             ap.error("--days must be a positive integer")

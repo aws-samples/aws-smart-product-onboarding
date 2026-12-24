@@ -105,6 +105,37 @@ class UvArgsTest(unittest.TestCase):
         self.assertEqual(dc.uv_args(UV_LOCK, "2026-12-23T00:00:00Z"), [])
 
 
+class UvVerifyTest(unittest.TestCase):
+    CUTOFF = "2026-12-17T00:00:00Z"
+
+    def test_a_young_version_that_was_already_locked_passes(self):
+        self.assertEqual(dc.uv_verify(UV_LOCK, UV_LOCK, self.CUTOFF), [])
+
+    def test_a_young_version_new_to_the_lockfile_fails(self):
+        before = UV_LOCK.replace('version = "1.45.7"', 'version = "1.45.2"')
+        self.assertEqual(
+            dc.uv_verify(UV_LOCK, before, self.CUTOFF), ["boto3==1.45.7 (uploaded 2026-12-22T20:25:36Z)"]
+        )
+
+    def test_an_old_version_new_to_the_lockfile_passes(self):
+        before = UV_LOCK.replace('version = "1.17.0"', 'version = "1.16.0"')
+        self.assertEqual(dc.uv_verify(UV_LOCK, before, self.CUTOFF), [])
+
+    def test_the_command_exits_non_zero_on_a_young_version(self):
+        import contextlib
+        import io
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            new, old = pathlib.Path(d, "uv.lock"), pathlib.Path(d, "old.lock")
+            new.write_text(UV_LOCK)
+            old.write_text(UV_LOCK.replace('version = "1.45.7"', 'version = "1.45.2"'))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = dc.main(["uv-verify", "--lock", str(new), "--before", str(old), "--cutoff", self.CUTOFF])
+        self.assertEqual(rc, 1)
+        self.assertIn("::error::", out.getvalue())
+
+
 class StripUvOptionsTest(unittest.TestCase):
     def test_removes_the_options_tables_only(self):
         out = dc.strip_uv_options(UV_LOCK)
