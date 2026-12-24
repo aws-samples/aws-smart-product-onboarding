@@ -1,0 +1,177 @@
+# Every Monday, refreshes pnpm-lock.yaml and every uv.lock to the newest versions the manifests' ranges allow,
+# opens a pull request on chore/weekly-deps-<date>, and waits for that PR's "build" and "Branch env: deploy + e2e"
+# checks. The deploy and e2e run in the usual PR pipeline, so this workflow holds no AWS credentials and never
+# builds the updated code itself. When the update, the build or the e2e fails, it opens (or comments on) an issue
+# that asks @aws-latam-pace-blueprint-maintainer to fix it.
+#
+# The push and the PR use DEPS_UPDATE_TOKEN, a fine-grained PAT of a user with write permission on this
+# repository (Contents and Pull requests: read and write), stored in the deps-update environment. A push or PR
+# made with GITHUB_TOKEN would not start PR Build, and gate.py never auto-deploys a PR authored by a bot.
+name: Weekly dependency update
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: weekly-deps
+  cancel-in-progress: false
+
+env:
+  ISSUE_TITLE: Weekly dependency update failed
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: deps-update
+    permissions:
+      contents: read
+    outputs:
+      pr: ${{ steps.pr.outputs.pr }}
+      sha: ${{ steps.pr.outputs.sha }}
+    steps:
+      - name: Check the token
+        env:
+          GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
+        run: '[ -n "$GH_TOKEN" ] || { echo "::error::DEPS_UPDATE_TOKEN is not set on the deps-update environment."; exit 1; }'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # An open update PR may hold a fix in progress; a new one would compete with it.
+      - name: Skip while an earlier update PR is open
+        id: open
+        env:
+          GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
+        run: |
+          open=$(gh pr list --state open --limit 200 --json number,headRefName \
+            --jq '[.[] | select(.headRefName | startswith("chore/weekly-deps-"))][0].number // empty')
+          if [ -n "$open" ]; then
+            echo "::notice::PR #$open from an earlier week is still open; merge or close it first."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.open.outputs.skip != 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - if: steps.open.outputs.skip != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - if: steps.open.outputs.skip != 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: false
+
+      # No token in this step's environment: uv lock may run an sdist's build backend.
+      # --no-save keeps package.json unchanged; the lockfile comes out the same as a fresh resolve without it.
+      - name: Update the lockfiles
+        if: steps.open.outputs.skip != 'true'
+        run: |
+          pnpm update -r --no-save --lockfile-only --ignore-scripts
+          git ls-files '*uv.lock' | while read -r lock; do
+            uv lock --upgrade --directory "$(dirname "$lock")"
+          done
+
+      - name: Push and open the pull request
+        id: pr
+        if: steps.open.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DEPS_UPDATE_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if git diff --quiet; then
+            echo "::notice::Every lockfile is already up to date."
+            exit 0
+          fi
+          branch="chore/weekly-deps-$(date -u +%F)"
+          user=$(gh api user --jq '"\(.login) \(.id)"')
+          read -r login id <<<"$user"
+          gh auth setup-git
+          git switch -c "$branch"
+          git -c user.name="$login" -c user.email="$id+$login@users.noreply.github.com" \
+            commit -qam "chore(deps): refresh lockfiles"
+          git push --force origin "$branch" # a closed PR from today may have left the branch
+          url=$(gh pr create --base main --head "$branch" --title "chore(deps): weekly lockfile refresh" \
+            --body "Refreshes \`pnpm-lock.yaml\` and every \`uv.lock\` to the newest versions the ranges in package.json and pyproject.toml allow. Opened by $RUN_URL.")
+          echo "pr=${url##*/}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # Waits for PR Build's "build", CI checks' "checks" (only when e2e/ or notebooks/ changed) and the e2e check, which
+  # branch-env.yml posts only after "build" succeeds. The AI review lanes are advisory and not waited on.
+  wait:
+    needs: update
+    if: needs.update.outputs.pr != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    permissions:
+      checks: read
+    outputs:
+      failed: ${{ steps.checks.outputs.failed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ needs.update.outputs.sha }}
+    steps:
+      - name: Wait for the build and e2e checks
+        id: checks
+        run: |
+          deadline=$((SECONDS + 4 * 3600))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            sleep 60
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?filter=latest&per_page=100" --jq '
+              [.check_runs[] | select(.name | IN("build", "checks", "Branch env: deploy + e2e"))] as $r
+              | [$r[] | select(.status == "completed" and .conclusion != "success") | "\(.name) (\(.conclusion))"] as $bad
+              | if ($bad | length) > 0 then "failed=" + ($bad | join(", "))
+                elif any($r[]; .name == "Branch env: deploy + e2e") and all($r[]; .status == "completed") then "ok"
+                else "pending" end') || { echo "::warning::check-runs query failed; retrying"; continue; }
+            case "$state" in
+              ok) echo "::notice::The update PR built, deployed and passed e2e."; exit 0 ;;
+              failed=*) echo "$state" >> "$GITHUB_OUTPUT"; echo "::error::${state#failed=}"; exit 1 ;;
+            esac
+          done
+          echo "failed=its checks did not finish within 4 hours" >> "$GITHUB_OUTPUT"
+          echo "::error::The checks did not finish within 4 hours."
+          exit 1
+
+  report:
+    needs: [update, wait]
+    if: always() && (needs.update.result == 'failure' || needs.wait.result == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ needs.update.outputs.pr }}
+      FAILED: ${{ needs.wait.outputs.failed }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the issue
+        run: |
+          if [ -n "$PR" ]; then
+            what="PR #$PR failed: ${FAILED:-the wait for its checks ended without a result}."
+            ask="Fix it with commits on that PR's branch, following AGENTS.md, until its checks pass, then close this issue."
+          else
+            what="The workflow failed before it opened a PR."
+            ask="Find the cause in the run log and open a PR that fixes it, or tell the maintainers if it needs a setting or secret."
+          fi
+          body="@aws-latam-pace-blueprint-maintainer the weekly dependency update needs a fix. $what
+
+          $ask
+
+          Run: $RUN_URL"
+          issue=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number,title \
+            --jq "[.[] | select(.title == \"$ISSUE_TITLE\")][0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$body"
+          fi

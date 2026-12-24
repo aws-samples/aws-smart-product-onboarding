@@ -12,10 +12,17 @@ own account. This page is the contract those roles must meet.
 | `demo` | `main` only | optional | `DEMO_ROLE_ARN` | `demo-deploy.yml` |
 | `branch-env-auto` | `main` only | none | `BRANCH_ENV_ROLE_ARN` | `branch-env.yml` (trusted authors), `branch-env-destroy.yml`, `branch-env-reaper.yml` |
 | `branch-env-approval` | `main` only | required | `BRANCH_ENV_ROLE_ARN` | `branch-env.yml` (forks and other authors) |
+| `deps-update` | `main` only | none | `DEPS_UPDATE_TOKEN` | `weekly-deps.yml` |
 
 **Approving a run in `branch-env-approval` deploys that pull request's template with account-admin rights** (the
 default CDK bootstrap execution role has `AdministratorAccess`), so review the PR's code and infrastructure changes
 as you would an admin change before you approve.
+
+`DEPS_UPDATE_TOKEN` is a fine-grained personal access token for this repository only, with Contents and Pull
+requests read and write, from a user with write permission. `weekly-deps.yml` pushes its weekly lockfile refresh and
+opens the pull request with it, because GitHub starts no workflow for a push made with `GITHUB_TOKEN`. That user
+authors the PR, so `gate.py` trusts it and the branch environment deploys without an approval; the dependency
+versions in it are reviewed only after the deploy.
 
 Store the role ARNs as environment secrets, not variables. Actions logs print variables, and an ARN contains the
 account ID. Optional repository variables: `AWS_REGION` (default `us-east-1`), `OWNER_TAG` and `PURPOSE_TAG` (stack
