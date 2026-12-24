@@ -55,6 +55,19 @@ the unit is built. A unit may also come with a GitHub issue labelled `sprint:<sp
 record premises that prove wrong under `## Findings` in `tasks.md` and in `divergences.md` next to the spec.
 [aidlc/lessons.md](aidlc/lessons.md) collects what earlier sprints learned; read it first.
 
+### Branch names
+
+Name a branch by the kind of change it holds:
+
+- `feat/`: a new feature.
+- `fix/`: a bug fix.
+- `chore/`: dependency, tooling and CI upkeep.
+- `dev/`: any other code change that needs a deployment to test.
+- `docs/`: documentation only.
+
+A pull request that changes only Markdown or `documentation/` skips the branch environment, whatever its branch
+name.
+
 ### Checks before you push
 
 Install the tools under Prerequisites in the [README](README.md), then run what covers your change:
