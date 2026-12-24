@@ -70,14 +70,14 @@ jobs:
           python-version: "3.14"
           enable-cache: false
 
-      # No token in this step's environment: uv lock may run an sdist's build backend.
+      # No dependency code runs here (--ignore-scripts, --no-build), so nothing can tamper with the later token steps.
       # --no-save keeps package.json unchanged; the lockfile comes out the same as a fresh resolve without it.
       - name: Update the lockfiles
         if: steps.open.outputs.skip != 'true'
         run: |
           pnpm update -r --no-save --lockfile-only --ignore-scripts
           git ls-files '*uv.lock' | while read -r lock; do
-            uv lock --upgrade --directory "$(dirname "$lock")"
+            uv lock --upgrade --no-build --directory "$(dirname "$lock")"
           done
 
       - name: Push and open the pull request
@@ -125,7 +125,7 @@ jobs:
           deadline=$((SECONDS + 4 * 3600))
           while [ "$SECONDS" -lt "$deadline" ]; do
             sleep 60
-            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?filter=latest&per_page=100" --jq '
+            state=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?filter=latest&per_page=100" --jq '
               [.check_runs[] | select(.name | IN("build", "checks", "Branch env: deploy + e2e"))] as $r
               | [$r[] | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not)) | "\(.name) (\(.conclusion))"] as $bad
               | if ($bad | length) > 0 then "failed=" + ($bad | join(", "))
