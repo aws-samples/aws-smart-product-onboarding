@@ -55,6 +55,20 @@ the unit is built. A unit may also come with a GitHub issue labelled `sprint:<sp
 record premises that prove wrong under `## Findings` in `tasks.md` and in `divergences.md` next to the spec.
 [aidlc/lessons.md](aidlc/lessons.md) collects what earlier sprints learned; read it first.
 
+### Branch names
+
+The branch name's prefix decides whether the pull request deploys a branch environment and runs the e2e tests:
+
+- `feat/`: a new feature. Deploys.
+- `fix/`: a bug fix. Deploys.
+- `chore/`: dependency, tooling and CI upkeep. Deploys.
+- `dev/`: any other code change that needs a deployment to test. Deploys.
+- `docs/`: documentation only. Never deploys; the check fails if the branch changes anything besides Markdown
+  or `documentation/`.
+
+A branch with another name deploys like a code branch. On any branch, a change to only Markdown or
+`documentation/` passes without a deploy.
+
 ### Checks before you push
 
 Install the tools under Prerequisites in the [README](README.md), then run what covers your change:
@@ -134,7 +148,7 @@ request's latest commit, and every AI review finding on that commit is fixed or 
   stack, `pr-<n>-smart-product-onboarding`, and runs the e2e suite. It starts after `build` succeeds. A
   same-repository PR from someone with write permission deploys automatically; for other PRs a maintainer reviews
   the code and comments `/deploy-env <full head SHA>`. A PR that changes only Markdown or `documentation/` passes
-  without a deploy. The environment is destroyed when the PR closes.
+  without a deploy, and a `docs/` branch never deploys (see [Branch names](#branch-names)). The environment is destroyed when the PR closes.
 - `AI review: Claude Opus` and `AI review: GPT` ([AI review](.github/ai-review/README.md)): two independent
   reviews, each posting a PR comment. They skip drafts, and a maintainer starts them on fork PRs with
   `/ai-review`. They are advisory: a lane that finds a blocking defect or cannot finish reports neutral, so read

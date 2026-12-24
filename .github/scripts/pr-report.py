@@ -7,9 +7,9 @@ the PR's checks. This creates the check run "Branch env: deploy + e2e" on the PR
 a ruleset can require it. Every title, summary and comment is built here from validated literals, numbers and the
 run URL, so nothing AWS returned (no account ID or ARN) reaches the PR.
 
-usage: pr-report.py check   --sha 40HEX --kind KIND [--env pr-N] [--passed N] [--failed N]
+usage: pr-report.py check   --sha 40HEX --kind KIND [--env pr-N] [--passed N] [--failed N] [--rule RULE]
        pr-report.py comment --pr N --env pr-N --kind RESULT [--passed N] [--failed N] [--sha 40HEX]
-       pr-report.py docs-only --pr N        prints true when every changed file is *.md or under documentation/
+       pr-report.py plan    --pr N   prints rule=RULE and plan=docs-only|docs-branch|deploy (see branch_plan)
        (reads GH_TOKEN, GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID)
 """
 
@@ -39,11 +39,27 @@ KINDS = {
     "approval": ("in_progress", None, "Waiting for a maintainer to approve the deploy of {env} in branch-env-approval"),
     "refused": ("completed", "action_required", "A maintainer must start the branch environment"),
     "docs-only": ("completed", "success", "No deployable change: only docs changed"),
+    "docs-branch": ("completed", "failure", "A docs/ branch changes more than docs"),
     "success": ("completed", "success", "{env} deployed, configured and tested"),
     "failure": ("completed", "failure", "{env} deploy, configure or e2e failed"),
     "cancelled": ("completed", "cancelled", "{env} deploy cancelled"),
     "not-deployed": ("completed", "cancelled", "Not deployed: the PR closed or its head moved on"),
 }
+# The branch name's prefix decides whether a branch environment may deploy (CONTRIBUTING.md, "Branch names").
+# rule -> the line the check summary shows; only these literals reach the PR, never the branch name itself.
+DEPLOY_PREFIXES = ("feat", "fix", "chore", "dev")
+RULES = {
+    **{p: f"Branch rule: `{p}/` branches deploy a branch environment." for p in DEPLOY_PREFIXES},
+    "docs": "Branch rule: `docs/` branches never deploy a branch environment.",
+    "other": (
+        "Branch rule: the branch name has none of the prefixes `feat/`, `fix/`, `chore/`, `dev/` or `docs/`, "
+        "so it deploys like a code branch."
+    ),
+}
+DOCS_BRANCH_SUMMARY = (
+    "This `docs/` branch changes files other than Markdown and `documentation/`, and `docs/` branches never "
+    "deploy, so the e2e tests cannot run. Move the change to a `feat/`, `fix/`, `chore/` or `dev/` branch."
+)
 COMMENT_RESULTS = {
     "success": "✅ deployed, configured and tested",
     "failure": "❌ failed",
@@ -83,9 +99,11 @@ def e2e_line(passed: str, failed: str) -> str:
     return "e2e: did not run."
 
 
-def check_payload(kind: str, env: str = "", passed: str = "", failed: str = "") -> dict:
+def check_payload(kind: str, env: str = "", passed: str = "", failed: str = "", rule: str = "") -> dict:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {sorted(KINDS)}")
+    if rule and rule not in RULES:
+        raise ValueError(f"rule must be one of {sorted(RULES)}")
     status, conclusion, title = KINDS[kind]
     if "{env}" in title and not ENV_RE.match(env or ""):
         raise ValueError("env must look like pr-<n>")
@@ -94,10 +112,14 @@ def check_payload(kind: str, env: str = "", passed: str = "", failed: str = "") 
         summary = REFUSED_SUMMARY
     elif kind == "docs-only":
         summary = "Every changed file is Markdown or under `documentation/`, so there is nothing to deploy."
+    elif kind == "docs-branch":
+        summary = DOCS_BRANCH_SUMMARY
     elif conclusion is None:
         summary = f"Environment `{env}`. Follow the run for progress."
     else:
         summary = f"Environment `{env}`. {e2e_line(passed, failed)}"
+    if rule:
+        summary += f"\n\n{RULES[rule]}"
     summary += f"\n\n[Run]({run_url()})"
     body = {
         "name": CHECK_NAME,
@@ -168,12 +190,38 @@ def docs_only(repo: str, pr: str, call=gh) -> bool:
     return bool(paths) and all(is_docs(p) for p in paths)
 
 
+def branch_rule(branch: str) -> str:
+    prefix = branch.split("/", 1)[0] if "/" in branch else ""
+    return prefix if prefix in (*DEPLOY_PREFIXES, "docs") else "other"
+
+
+def branch_plan(branch: str, only_docs: bool) -> tuple[str, str]:
+    """(rule, plan). plan: docs-only passes without a deploy, docs-branch fails, deploy goes on to the author gate.
+
+    A docs-only diff never deploys, whatever the branch. A docs/ branch with any other change fails rather than
+    skipping, so a code change cannot skip the e2e tests by its branch name. Any branch name without a known
+    prefix (a web edit's patch-1, a fork's branch) deploys like a code branch.
+    """
+    rule = branch_rule(branch)
+    if only_docs:
+        return rule, "docs-only"
+    return rule, "docs-branch" if rule == "docs" else "deploy"
+
+
+def plan(repo: str, pr: str, call=gh) -> tuple[str, str]:
+    if not PR_RE.match(str(pr)):
+        raise ValueError("invalid PR number")
+    branch = call("GET", f"/repos/{repo}/pulls/{pr}")["head"]["ref"]
+    return branch_plan(branch, docs_only(repo, pr, call))
+
+
 def main(argv=None, call=gh) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check")
     c.add_argument("--sha", required=True)
     c.add_argument("--kind", required=True)
+    c.add_argument("--rule", default="")
     for p in (c, m := sub.add_parser("comment")):
         p.add_argument("--env", default="")
         p.add_argument("--passed", default="")
@@ -181,18 +229,20 @@ def main(argv=None, call=gh) -> int:
     m.add_argument("--pr", required=True)
     m.add_argument("--kind", required=True)
     m.add_argument("--sha", default="")
-    d = sub.add_parser("docs-only")
+    d = sub.add_parser("plan")
     d.add_argument("--pr", required=True)
     args = ap.parse_args(argv)
     repo = os.environ["GITHUB_REPOSITORY"]
     try:
         if args.cmd == "check":
-            post_check(repo, args.sha, check_payload(args.kind, args.env, args.passed, args.failed), call)
+            body = check_payload(args.kind, args.env, args.passed, args.failed, args.rule)
+            post_check(repo, args.sha, body, call)
         elif args.cmd == "comment":
             body = comment_body(args.env, args.kind, args.passed, args.failed, args.sha)
             upsert_comment(repo, args.pr, body, call)
         else:
-            print("true" if docs_only(repo, args.pr, call) else "false")
+            rule, decision = plan(repo, args.pr, call)
+            print(f"rule={rule}\nplan={decision}")  # both are literals from RULES and branch_plan
             return 0
     except ValueError as e:
         print(f"pr-report: refused: {e}", file=sys.stderr)

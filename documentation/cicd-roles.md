@@ -32,7 +32,12 @@ e2e** on the PR's head SHA:
 - `action_required` when the author is a fork or has no write permission, until a maintainer comments
   `/deploy-env <full head sha>` or uses **Run workflow**;
 - `success` with "No deployable change: only docs changed" when every changed file is `*.md` or under
-  `documentation/`.
+  `documentation/`;
+- `failure` with "A docs/ branch changes more than docs" when a `docs/` branch changes any other file, because
+  `docs/` branches never deploy (the prefixes are in CONTRIBUTING.md, "Branch names").
+
+The summary names the branch rule that applied: `feat/`, `fix/`, `chore/` or `dev/`, `docs/`, or another name,
+which deploys like a code branch.
 
 A new push has a new head SHA without the check, so the PR is blocked again until that commit has run.
 

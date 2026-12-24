@@ -5,7 +5,9 @@
 Run: python3 -m unittest discover -s .github/scripts/tests
 """
 
+import contextlib
 import importlib.util
+import io
 import os
 import pathlib
 import re
@@ -92,6 +94,7 @@ class PrReportTests(unittest.TestCase):
         expected = {
             "refused": "action_required",
             "docs-only": "success",
+            "docs-branch": "failure",
             "success": "success",
             "failure": "failure",
             "cancelled": "cancelled",
@@ -135,6 +138,58 @@ class PrReportTests(unittest.TestCase):
         for listing, expected in cases:
             with self.subTest(listing=listing):
                 self.assertIs(pr_report.docs_only(REPO, "1", FakeGitHub(responses=[listing])), expected)
+
+    def test_branch_plan(self):
+        cases = [
+            # branch, docs-only diff, expected (rule, plan)
+            ("feat/search", False, ("feat", "deploy")),
+            ("fix/teardown-logs", False, ("fix", "deploy")),
+            ("chore/bump-cdk", False, ("chore", "deploy")),
+            ("dev/try-a-model", False, ("dev", "deploy")),
+            ("feat/readme-only", True, ("feat", "docs-only")),  # a docs-only diff still skips, as before
+            ("docs/agents-guide", True, ("docs", "docs-only")),
+            ("docs/sneaky-code", False, ("docs", "docs-branch")),  # a code change cannot skip e2e by its name
+            ("patch-1", False, ("other", "deploy")),  # a web edit's branch: deploys behind the author gate
+            ("feature/x", False, ("other", "deploy")),  # near-miss prefixes are not docs/ either
+            ("docs", False, ("other", "deploy")),
+            ("Docs/x", False, ("other", "deploy")),
+            ("patch-2", True, ("other", "docs-only")),
+        ]
+        for branch, only_docs, expected in cases:
+            with self.subTest(branch=branch, only_docs=only_docs):
+                self.assertEqual(pr_report.branch_plan(branch, only_docs), expected)
+
+    def test_plan_command_reads_the_head_branch_and_the_files(self):
+        for branch, listing, out in [
+            ("docs/x", [{"filename": "packages/infra/src/main.ts"}], "rule=docs\nplan=docs-branch\n"),
+            ("docs/x", [{"filename": "README.md"}], "rule=docs\nplan=docs-only\n"),
+            ("patch-1", [{"filename": "packages/infra/src/main.ts"}], "rule=other\nplan=deploy\n"),
+            ("fix/y", [{"filename": "packages/infra/src/main.ts"}], "rule=fix\nplan=deploy\n"),
+        ]:
+            with self.subTest(branch=branch, listing=listing):
+                gh = FakeGitHub(responses=[{"head": {"ref": branch}}, listing])
+                with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    self.assertEqual(pr_report.main(["plan", "--pr", "12"], call=gh), 0)
+                self.assertEqual(stdout.getvalue(), out)
+                self.assertEqual(gh.calls[0][:2], ("GET", f"/repos/{REPO}/pulls/12"))
+        self.assertEqual(pr_report.main(["plan", "--pr", "x"], call=FakeGitHub()), 1)
+
+    def test_docs_branch_check_fails_and_says_where_to_move_the_change(self):
+        body = pr_report.check_payload("docs-branch", rule="docs")
+        self.assertEqual((body["status"], body["conclusion"]), ("completed", "failure"))
+        summary = body["output"]["summary"]
+        self.assertIn("`feat/`, `fix/`, `chore/` or `dev/` branch", summary)
+        self.assertIn(pr_report.RULES["docs"], summary)
+
+    def test_check_summary_names_the_rule(self):
+        for kind, env in [("deploying", "pr-1"), ("success", "pr-1"), ("refused", ""), ("docs-only", "")]:
+            for rule in pr_report.RULES:
+                with self.subTest(kind=kind, rule=rule):
+                    summary = pr_report.check_payload(kind, env, rule=rule)["output"]["summary"]
+                    self.assertIn(pr_report.RULES[rule], summary)
+        self.assertNotIn("Branch rule", pr_report.check_payload("success", "pr-1")["output"]["summary"])
+        with self.assertRaises(ValueError):
+            pr_report.check_payload("success", "pr-1", rule="patch-1")  # only known rules, never a branch name
 
     def test_comment_is_created_once_then_updated_in_place(self):
         gh = FakeGitHub(comments=[{"id": 9, "body": "unrelated", "user": {"login": "someone"}}])

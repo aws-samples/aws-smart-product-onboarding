@@ -12,7 +12,9 @@
 # Each run creates and updates ONE check run, "Branch env: deploy + e2e", on the PR head SHA (a ruleset requires
 # it): in_progress while it deploys, success or failure after e2e, action_required when a maintainer must start
 # it, and success with "No deployable change: only docs changed" for a PR that changes only *.md or
-# documentation/**. A new push has no check until its own run, so the requirement follows the head.
+# documentation/**. The branch prefix (pr-report.py plan) also applies: a docs/ branch never deploys, so one that
+# changes more than docs fails the check. A new push has no check until its own run, so the requirement follows
+# the head.
 #
 # No job here checks out or builds pull request code. PR Build (a pull_request workflow, with no
 # credentials and a PR-scoped cache) synthesizes the pr-<n> assembly and uploads it as the
@@ -64,6 +66,7 @@ jobs:
       env-name: ${{ steps.decide.outputs.env-name }}
       stack: ${{ steps.decide.outputs.stack }}
       build-run: ${{ steps.decide.outputs.build-run }}
+      rule: ${{ steps.plan.outputs.rule }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -114,17 +117,18 @@ jobs:
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check whether only docs changed
-        id: docs
+      # rule = the branch prefix (feat, fix, chore, dev, docs or other); plan = docs-only, docs-branch or deploy
+      - name: Apply the branch name and docs-only rules
+        id: plan
         if: steps.gate.outputs.ok == 'true'
         env:
           PR: ${{ steps.gate.outputs.pr }}
-        run: echo "only=$(python3 .github/scripts/pr-report.py docs-only --pr "$PR")" >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/pr-report.py plan --pr "$PR" >> "$GITHUB_OUTPUT"
 
       - name: Decide
         id: decide
         env:
-          DOCS_ONLY: ${{ steps.docs.outputs.only }}
+          PLAN: ${{ steps.plan.outputs.plan }}
           OK: ${{ steps.gate.outputs.ok }}
           TRUSTED: ${{ steps.gate.outputs.trusted }}
           REASON: ${{ steps.gate.outputs.reason }}
@@ -133,8 +137,10 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           deploy=false
-          if [ "$OK" = true ] && [ "$DOCS_ONLY" = true ]; then
+          if [ "$OK" = true ] && [ "$PLAN" = docs-only ]; then
             echo "::notice::Only docs changed: no branch environment needed."
+          elif [ "$OK" = true ] && [ "$PLAN" != deploy ]; then
+            echo "::notice::No branch environment: a docs/ branch changes more than docs. Move the change to a feat/, fix/, chore/ or dev/ branch."
           elif [ "$OK" = true ] && { [ "$TRUSTED" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; }; then
             if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
               # the newest successful PR Build run of exactly this head
@@ -159,13 +165,16 @@ jobs:
         if: steps.gate.outputs.ok == 'true'
         env:
           SHA: ${{ steps.gate.outputs.head_sha }}
-          DOCS_ONLY: ${{ steps.docs.outputs.only }}
+          PLAN: ${{ steps.plan.outputs.plan }}
+          RULE: ${{ steps.plan.outputs.rule }}
           DEPLOY: ${{ steps.decide.outputs.deploy }}
           ENVIRONMENT: ${{ steps.gate.outputs.environment }}
           ENV_NAME: ${{ steps.decide.outputs.env-name }}
         run: |
-          if [ "$DOCS_ONLY" = true ]; then
+          if [ "$PLAN" = docs-only ]; then
             kind=docs-only
+          elif [ "$PLAN" != deploy ]; then
+            kind=docs-branch
           elif [ "$DEPLOY" != true ]; then
             kind=refused
           elif [ "$ENVIRONMENT" = branch-env-approval ]; then
@@ -173,7 +182,7 @@ jobs:
           else
             kind=deploying
           fi
-          python3 .github/scripts/pr-report.py check --sha "$SHA" --kind "$kind" --env "$ENV_NAME"
+          python3 .github/scripts/pr-report.py check --sha "$SHA" --kind "$kind" --env "$ENV_NAME" --rule "$RULE"
 
   deploy:
     needs: authorize
@@ -271,6 +280,7 @@ jobs:
       FRESH: ${{ needs.deploy.outputs.fresh }}
       PASSED: ${{ needs.deploy.outputs.e2e-passed }}
       FAILED: ${{ needs.deploy.outputs.e2e-failed }}
+      RULE: ${{ needs.authorize.outputs.rule }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -288,6 +298,6 @@ jobs:
             kind=failure
           fi
           python3 .github/scripts/pr-report.py check --sha "$SHA" --kind "$kind" --env "$ENV_NAME" \
-            --passed "$PASSED" --failed "$FAILED"
+            --passed "$PASSED" --failed "$FAILED" --rule "$RULE"
           python3 .github/scripts/pr-report.py comment --pr "$PR" --env "$ENV_NAME" --kind "$kind" \
             --passed "$PASSED" --failed "$FAILED" --sha "$SHA"
