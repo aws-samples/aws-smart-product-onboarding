@@ -82,9 +82,11 @@ def memory_context(data: pathlib.Path, lane: str, nonce: str) -> str:
     if since.get("status") == "same":
         parts.append("That is the commit under review now: no code has changed since your earlier review.")
     elif since.get("status") == "diff":
-        cut = "\n[diff truncated]" if since.get("truncated") else ""
-        parts.append("Changes from that commit to this head. A file that does not appear here is unchanged:\n"
-                     + untrusted("changes-since-earlier-review", since["diff"] + cut, nonce))
+        if since.get("truncated"):
+            intro, cut = "Changes from that commit to this head, cut short:", "\n[diff truncated]"
+        else:
+            intro, cut = "Changes from that commit to this head. A file that does not appear here is unchanged:", ""
+        parts.append(intro + "\n" + untrusted("changes-since-earlier-review", since["diff"] + cut, nonce))
     else:
         parts.append("The changes since that commit are not available.")
     talk = memory.get("discussion", {})

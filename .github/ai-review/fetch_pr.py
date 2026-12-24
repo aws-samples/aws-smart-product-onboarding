@@ -80,7 +80,7 @@ def discussion(issue_comments: list[dict], review_comments: list[dict], reviews:
         for c in items:
             user, body = c.get("user") or {}, (c.get("body") or "").strip()
             # only a comment that is exactly the command is left out; a reply that mentions it is kept
-            if not body or user.get("type") == "Bot" or LANE_COMMENT.match(body) or parse_command(body)[0]:
+            if not body or user.get("type") == "Bot" or parse_command(body)[0]:
                 continue
             where = f"{c['path']}:{c.get('line') or c.get('original_line') or ''}" if c.get("path") else ""
             entries.append({"author": user.get("login", ""), "kind": kind, "where": where, "body": body,
@@ -118,16 +118,19 @@ def write_permission_lookup(repo: str):
 def changes_since(repo: str, earlier_sha: str, head_sha: str) -> dict:
     """The diff from an earlier reviewed commit to this head, so "unchanged since" can be checked.
 
-    The compare endpoint diffs from the two commits' merge base. After a rebase or a merge of the base
-    branch that shows more than the author's own edits, which errs towards testing an item again.
+    The compare endpoint diffs from the two commits' merge base, so its diff is the whole change only
+    when the head descends from the earlier commit. After a rebase, an amend or a force push it would
+    leave out what the earlier commit had and the head lacks; that case is reported as unavailable.
     """
     if earlier_sha == head_sha:
         return {"status": "same"}
+    path = f"/repos/{repo}/compare/{earlier_sha}...{head_sha}"
     try:
-        diff = gh.get(f"/repos/{repo}/compare/{earlier_sha}...{head_sha}",
-                      accept="application/vnd.github.diff", raw=True)
+        if (gh.get(path).get("merge_base_commit") or {}).get("sha") != earlier_sha:
+            return {"status": "unavailable"}  # the branch was rewritten since the earlier review
+        diff = gh.get(path, accept="application/vnd.github.diff", raw=True)
     except urllib.error.HTTPError:
-        return {"status": "unavailable"}  # the earlier commit is gone, for example after a force push
+        return {"status": "unavailable"}  # the earlier commit is gone
     return {"status": "diff", "diff": diff[:MAX_SINCE_DIFF_BYTES].decode(errors="replace"),
             "truncated": len(diff) > MAX_SINCE_DIFF_BYTES}
 

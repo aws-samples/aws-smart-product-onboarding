@@ -26,7 +26,8 @@ A lane that has reviewed the pull request before is also shown:
 - its own last review comment on the pull request, with the commit it reviewed. A lane never reads
   the other lane's comment;
 - the diff from that commit to the head, so it can tell whether the code behind an earlier item
-  has changed;
+  has changed. After a rebase or force push there is no such diff, and every earlier item is tested
+  again;
 - the comments, line comments and reviews written by people with write or admin permission on the
   repository. Comments by anyone else, including the author of a fork pull request, and by bots are
   left out, so only someone who could change the code can answer a finding. A comment that is only
@@ -35,7 +36,8 @@ A lane that has reviewed the pull request before is also shown:
 A lane with no earlier review gets none of this, so its first review is not affected by the
 discussion.
 
-The lane uses these to stop repeating itself ([`prompts/memory.md`](prompts/memory.md)). An item a
+The lane uses these to stop repeating itself ([`prompts/memory.md`](prompts/memory.md)). The rules
+below apply to an item whose code has not changed; changed code is tested as it is now. An item a
 maintainer answered is checked against the code and, if the code supports the answer, listed under
 `Dropped` as answered. An item a maintainer accepted as a known limitation is listed as accepted.
 An unanswered item that still holds is reported again under its earlier title. A comment cannot

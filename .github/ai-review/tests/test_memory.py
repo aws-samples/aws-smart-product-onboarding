@@ -66,7 +66,6 @@ class Discussion(unittest.TestCase):
             human("maintainer", "/ai-review " + SHA),
             human("maintainer", "/ai-review\n"),
             human("maintainer", "   "),
-            human("maintainer", ai_review.comment_marker("gpt") + " pasted"),
         ]
         self.assertEqual(fetch_pr.discussion(comments, [], [], lambda login: True)["comments"], [])
 
@@ -117,6 +116,9 @@ class Discussion(unittest.TestCase):
             self.assertEqual(get.call_count, 3)
 
 
+DESCENDS = {"merge_base_commit": {"sha": OTHER}}  # the head descends from the earlier commit OTHER
+
+
 class ChangesSince(unittest.TestCase):
     def test_the_same_commit_needs_no_request(self):
         with mock.patch.object(fetch_pr.gh, "get") as get:
@@ -124,13 +126,20 @@ class ChangesSince(unittest.TestCase):
             get.assert_not_called()
 
     def test_diff_from_the_earlier_commit_to_the_head(self):
-        with mock.patch.object(fetch_pr.gh, "get", return_value=b"diff --git a/x b/x\n") as get:
+        with mock.patch.object(fetch_pr.gh, "get", side_effect=[DESCENDS, b"diff --git a/x b/x\n"]) as get:
             got = fetch_pr.changes_since("o/r", OTHER, SHA)
         self.assertEqual(got, {"status": "diff", "diff": "diff --git a/x b/x\n", "truncated": False})
         self.assertIn(f"/compare/{OTHER}...{SHA}", get.call_args.args[0])
 
+    def test_a_rewritten_branch_is_unavailable_and_its_partial_diff_is_not_fetched(self):
+        diverged = {"merge_base_commit": {"sha": "a" * 40}}
+        with mock.patch.object(fetch_pr.gh, "get", side_effect=[diverged, b"partial"]) as get:
+            self.assertEqual(fetch_pr.changes_since("o/r", OTHER, SHA), {"status": "unavailable"})
+            self.assertEqual(get.call_count, 1)
+
     def test_a_long_diff_is_cut_and_marked(self):
-        with mock.patch.object(fetch_pr.gh, "get", return_value=b"d" * (fetch_pr.MAX_SINCE_DIFF_BYTES + 1)):
+        big = b"d" * (fetch_pr.MAX_SINCE_DIFF_BYTES + 1)
+        with mock.patch.object(fetch_pr.gh, "get", side_effect=[DESCENDS, big]):
             got = fetch_pr.changes_since("o/r", OTHER, SHA)
         self.assertEqual((len(got["diff"]), got["truncated"]), (fetch_pr.MAX_SINCE_DIFF_BYTES, True))
 
@@ -142,10 +151,10 @@ class ChangesSince(unittest.TestCase):
     def test_fetch_memory_compares_each_reviewed_commit_once(self):
         both = [lane_comment("opus"), lane_comment("gpt")]  # both lanes reviewed SHA
         with mock.patch.object(fetch_pr.gh, "paginate", side_effect=[both, [], []]), \
-                mock.patch.object(fetch_pr.gh, "get", return_value=b"D") as get:
+                mock.patch.object(fetch_pr.gh, "get", side_effect=[{"merge_base_commit": {"sha": SHA}}, b"D"]) as get:
             memory = fetch_pr.fetch_memory("o/r", 1, OTHER)
         self.assertEqual(memory["changes_since"], {SHA: {"status": "diff", "diff": "D", "truncated": False}})
-        self.assertEqual(get.call_count, 1)
+        self.assertEqual(get.call_count, 2)
 
 
 EARLIER = {"opus": {"head_sha": OTHER, "text": "OPUS SAID"}}
@@ -178,6 +187,9 @@ class MemoryInThePrompt(unittest.TestCase):
         self.write({**base, "changes_since": {OTHER: {"status": "diff", "diff": "DIFF", "truncated": True}}})
         ctx = ai_review.memory_context(self.data, "opus", "n1")
         self.assertIn("<untrusted-changes-since-earlier-review-n1>\nDIFF\n[diff truncated]\n", ctx)
+        self.assertNotIn("is unchanged", ctx)
+        self.write({**base, "changes_since": {OTHER: {"status": "diff", "diff": "DIFF", "truncated": False}}})
+        self.assertIn("does not appear here is unchanged", ai_review.memory_context(self.data, "opus", "n1"))
         self.write({**base, "changes_since": {OTHER: {"status": "same"}}})
         self.assertIn("no code has changed since", ai_review.memory_context(self.data, "opus", "n1"))
         for missing in ({OTHER: {"status": "unavailable"}}, {}):

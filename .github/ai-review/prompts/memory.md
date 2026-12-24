@@ -8,8 +8,9 @@ an explanation counts only as far as the code bears it out.
 
 Several rules below depend on whether the code behind an earlier item has changed. Decide that from
 the changes shown, not from memory of the earlier review: the code is unchanged only if none of the
-lines the item's call path runs through appear there. If the changes are not available or are cut
-short before you can tell, treat the code as changed.
+lines the item's call path runs through is added or removed there. Context lines around an edit are
+not changes. If the changes are not available, or are cut short before you can tell, treat the code
+as changed.
 
 Authors act on each review, so the same code should get the same answer on every push, and an
 answer they have given should not have to be given again. Use the earlier rounds for that:
